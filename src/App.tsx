@@ -4,17 +4,17 @@ import {
   RefreshCw, Play, Square, Pause, ChevronDown, CheckCircle2, AlertCircle,
   Clock3, RotateCw, Footprints, ArrowUp, Download, Github, ScrollText,
   SlidersHorizontal, Puzzle, Languages, Palette, Sparkles, ExternalLink, Store,
-  Trash2, Power, X, Search
+  Trash2, Power, X, Search, Copy, Pencil, Plus, BarChart3
 } from "lucide-react";
 import logoSmall from "../assets/logo-small.png";
 import logo from "../assets/logo.png";
 import { translate, type Language, type LocaleKey } from "./locales";
+import type { ActionName, IntervalConfig, MinecraftWindow, Profile, ProfileStore, RuntimeStatus, SessionStats } from "../electron/shared";
+import { normalizeInterval } from "../electron/domain";
 import "./feature-pages.css";
 import "./update-banner.css";
 import "./theme.css";
 
-type MinecraftWindow = { id: string; title: string; processName: string; pid: number };
-type ActionName = "camera" | "jump" | "walk";
 type CatalogPlugin = {
   id: string; name: string; version: string; author: string; description: string;
   actions: ActionName[]; downloadUrl: string;
@@ -25,29 +25,76 @@ type UpdateState = {
   message: string;
   version?: string;
 };
-type PageId = "home" | "keys" | "log" | "settings" | "plugins" | "about";
+type PageId = "home" | "keys" | "log" | "stats" | "settings" | "plugins" | "about";
 type AppLogEntry = { timestamp: string; level: "info" | "warning" | "error"; message: string };
-type StyleId = "default" | "minecraft" | "oled" | "nether" | "end";
+type ThemeId = "dark" | "light" | "midnight" | "ocean" | "forest" | "sunset" | "rose" | "amethyst";
+type StyleId = "default" | "minecraft" | "oled" | "nether" | "end" | "aurora" | "forest" | "ocean" | "sunset" | "graphite";
 const actionInfo: { id: ActionName; title: LocaleKey; desc: LocaleKey; icon: any }[] = [
   { id: "camera", title: "camera", desc: "cameraDesc", icon: RotateCw },
   { id: "jump", title: "jump", desc: "jumpDesc", icon: ArrowUp },
   { id: "walk", title: "walk", desc: "walkDesc", icon: Footprints }
 ];
 
+type Translate = (key: LocaleKey, values?: Record<string, string | number>) => string;
+
+function SessionCard({ stats, t, current = false }: { stats: SessionStats; t: Translate; current?: boolean }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!current) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [current]);
+  const endedAt = stats.endedAt ?? now;
+  const duration = Math.max(0, endedAt - stats.startedAt);
+  const durationText = `${Math.floor(duration / 3600000).toString().padStart(2, "0")}:${Math.floor((duration % 3600000) / 60000).toString().padStart(2, "0")}:${Math.floor((duration % 60000) / 1000).toString().padStart(2, "0")}`;
+  return (
+    <article className="panel session-card">
+      <div className="session-card-head">
+        <div><h2>{stats.profileName}</h2><span>{new Date(stats.startedAt).toLocaleString()}</span></div>
+        {current && <span className="running-pill running">{t("sessionCurrent")}</span>}
+      </div>
+      <div className="session-metrics">
+        <span><strong>{durationText}</strong>{t("sessionDuration")}</span>
+        <span><strong>{stats.cycles}</strong>{t("cyclesCompleted")}</span>
+        <span><strong>{stats.actionCounts.camera}</strong>{t("cameraCount")}</span>
+        <span><strong>{stats.actionCounts.jump}</strong>{t("jumpCount")}</span>
+        <span><strong>{stats.actionCounts.walk}</strong>{t("walkCount")}</span>
+        <span><strong>{stats.errors}</strong>{t("errorsCount")}</span>
+      </div>
+    </article>
+  );
+}
+
 export default function App() {
   const [page, setPage] = useState<PageId>("home");
-  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [theme, setTheme] = useState<ThemeId>("dark");
   const [language, setLanguage] = useState<Language>("ru");
   const [style, setStyle] = useState<StyleId>("default");
   const [animations, setAnimations] = useState(true);
+  const [animationLevel, setAnimationLevel] = useState(100);
+  const [hotkeys, setHotkeys] = useState({ start: "F6", stop: "F7", pause: "F8" });
+  const [lowResourceMode, setLowResourceMode] = useState(false);
+  const [capturingHotkey, setCapturingHotkey] = useState<"start" | "stop" | "pause" | null>(null);
   const [windows, setWindows] = useState<MinecraftWindow[]>([]);
   const [selected, setSelected] = useState("");
   const [actions, setActions] = useState<ActionName[]>(["camera", "jump"]);
   const [interval, setIntervalValue] = useState("5");
   const [unit, setUnit] = useState<"seconds" | "minutes" | "hours">("minutes");
-  const [status, setStatus] = useState({
+  const [intervalMode, setIntervalMode] = useState<"fixed" | "random">("fixed");
+  const [randomMin, setRandomMin] = useState("5");
+  const [randomMax, setRandomMax] = useState("10");
+  const [profileStore, setProfileStore] = useState<ProfileStore | null>(null);
+  const [profilesLoaded, setProfilesLoaded] = useState(false);
+  const [sessionHistory, setSessionHistory] = useState<SessionStats[]>([]);
+  const [minimizeToTray, setMinimizeToTray] = useState(false);
+  const [launchAtStartup, setLaunchAtStartup] = useState(false);
+  const [showActivityLog, setShowActivityLog] = useState(false);
+  const [overlayOpacity, setOverlayOpacity] = useState(80);
+  const [overlaySize, setOverlaySize] = useState<"compact" | "normal" | "large">("normal");
+  const [status, setStatus] = useState<RuntimeStatus>({
     running: false, paused: false, message: "Ожидание запуска",
-    lastActionAt: null as number | null, nextActionAt: null as number | null, intervalMs: 300000
+    lastActionAt: null, nextActionAt: null, intervalMs: 300000,
+    profileName: null, sessionStats: null
   });
   const [update, setUpdate] = useState<UpdateState>({ status: "idle", message: "Проверка ещё не выполнялась" });
   const [settingsLoaded, setSettingsLoaded] = useState(false);
@@ -67,6 +114,7 @@ export default function App() {
   const [pluginDetails, setPluginDetails] = useState<CatalogPlugin | InstalledPlugin | null>(null);
   const [pendingSetting, setPendingSetting] = useState<{ rollback: () => void } | null>(null);
   const selectedWindow = useMemo(() => windows.find(w => w.id === selected), [windows, selected]);
+  const activeProfile = profileStore?.profiles.find(profile => profile.id === profileStore.activeProfileId) ?? null;
   const filteredPluginCatalog = pluginCatalog.filter(plugin =>
     `${plugin.name} ${plugin.description} ${plugin.author}`.toLocaleLowerCase().includes(pluginSearch.toLocaleLowerCase())
   );
@@ -74,20 +122,48 @@ export default function App() {
 
   useEffect(() => {
     window.antiAfk.loadSettings().then(saved => {
-      if (!saved) return;
-      if (saved.theme) setTheme(saved.theme);
-      if (["ru", "en", "es", "pt", "ko", "ja", "zh", "pl"].includes(saved.language)) setLanguage(saved.language);
-      if (["default", "minecraft", "oled", "nether", "end"].includes(saved.style)) setStyle(saved.style);
-      if (typeof saved.animations === "boolean") setAnimations(saved.animations);
-      if (saved.actions) setActions(saved.actions);
-      if (saved.interval) setIntervalValue(saved.interval);
-      if (saved.unit) setUnit(saved.unit);
-      if (saved.selected) setSelected(saved.selected);
-      setSkipUpdateWarning(saved.skipUpdateWarning === true);
+      if (saved) {
+        if (saved.theme) setTheme(saved.theme as ThemeId);
+        if (["ru", "en", "es", "pt", "ko", "ja", "zh", "pl", "fr", "de", "tr", "uk", "it", "nl"].includes(saved.language)) setLanguage(saved.language);
+        if (["default", "minecraft", "oled", "nether", "end", "aurora", "forest", "ocean", "sunset", "graphite"].includes(saved.style)) setStyle(saved.style as StyleId);
+        if (typeof saved.animations === "boolean") setAnimations(saved.animations);
+        if (Number.isFinite(saved.animationLevel)) setAnimationLevel(Math.min(100, Math.max(10, Number(saved.animationLevel))));
+        if (saved.hotkeys && typeof saved.hotkeys === "object") {
+          const keys = saved.hotkeys as { start?: unknown; stop?: unknown; pause?: unknown };
+          setHotkeys({
+            start: typeof keys.start === "string" ? keys.start : "F6",
+            stop: typeof keys.stop === "string" ? keys.stop : "F7",
+            pause: typeof keys.pause === "string" ? keys.pause : "F8"
+          });
+        }
+        setLowResourceMode(saved.lowResourceMode === true);
+        if (saved.selected) setSelected(saved.selected);
+        setSkipUpdateWarning(saved.skipUpdateWarning === true);
+        setMinimizeToTray(saved.minimizeToTray === true);
+        setLaunchAtStartup(saved.launchAtStartup === true);
+        setShowActivityLog(saved.showActivityLog === true);
+        if (Number.isFinite(saved.overlayOpacity)) setOverlayOpacity(Math.min(100, Math.max(35, saved.overlayOpacity)));
+        if (["compact", "normal", "large"].includes(saved.overlaySize)) setOverlaySize(saved.overlaySize);
+        if (saved.unit === "seconds" || saved.unit === "minutes" || saved.unit === "hours") setUnit(saved.unit);
+      }
+      return window.antiAfk.getProfiles().then(store => {
+        setProfileStore(store);
+        setProfilesLoaded(true);
+        const profile = store.profiles.find(item => item.id === store.activeProfileId);
+        if (profile) loadProfileIntoEditor(profile, saved?.unit);
+      });
     }).catch(() => notify("Не удалось загрузить настройки"))
       .finally(() => setSettingsLoaded(true));
-    window.antiAfk.getStatus().then(setStatus);
+    window.antiAfk.getStatus().then(setStatus).catch(() => notify("Не удалось получить состояние Anti-AFK"));
     const offStatus = window.antiAfk.onStatus(setStatus);
+    const offWindows = window.antiAfk.onWindowsChanged(found => {
+      setWindows(found);
+      setSelected(current => {
+        if (!current || found.some(window => window.id === current)) return current;
+        notify(t("statusTargetLost"));
+        return "";
+      });
+    });
     const showUpdate = (state: UpdateState) => {
       setUpdate(state);
       if (state.status === "available") {
@@ -101,7 +177,7 @@ export default function App() {
       setUpdate({ status: "error", message: "Не удалось получить состояние обновлений" });
     });
     scanWindows();
-    return () => { offStatus(); offUpdate(); offLog(); };
+    return () => { offStatus(); offWindows(); offUpdate(); offLog(); };
   }, []);
 
   useEffect(() => {
@@ -115,22 +191,106 @@ export default function App() {
     document.documentElement.dataset.theme = theme;
     document.documentElement.dataset.style = style;
     document.documentElement.dataset.animations = String(animations);
+    document.documentElement.style.setProperty("--animation-scale", String(animationLevel / 100));
     document.documentElement.lang = language;
     if (!settingsLoaded) return;
-    window.antiAfk.saveSettings({ theme, language, style, animations, actions, interval, unit, selected, skipUpdateWarning })
+    window.antiAfk.saveSettings({
+      theme, language, style, animations, animationLevel, hotkeys, lowResourceMode,
+      actions, interval, unit, selected, skipUpdateWarning,
+      minimizeToTray, launchAtStartup, showActivityLog, overlayOpacity, overlaySize
+    })
       .catch(() => notify("Не удалось сохранить настройки"));
-  }, [theme, language, style, animations, actions, interval, unit, selected, skipUpdateWarning, settingsLoaded]);
+  }, [theme, language, style, animations, actions, interval, unit, selected, skipUpdateWarning,
+    minimizeToTray, launchAtStartup, showActivityLog, overlayOpacity, overlaySize,
+    animationLevel, hotkeys, lowResourceMode, settingsLoaded]);
+
+  useEffect(() => {
+    if (!profilesLoaded || !activeProfile) return;
+    const multiplier = unit === "seconds" ? 1000 : unit === "minutes" ? 60000 : 3600000;
+    let intervalConfig: IntervalConfig;
+    try {
+      intervalConfig = normalizeInterval(intervalMode === "fixed"
+        ? { mode: "fixed", intervalMs: Math.round(Number(interval) * multiplier) }
+        : { mode: "random", minMs: Math.round(Number(randomMin) * multiplier), maxMs: Math.round(Number(randomMax) * multiplier) });
+    } catch {
+      return;
+    }
+    const unchanged = activeProfile.actions.length === actions.length &&
+      activeProfile.actions.every(action => actions.includes(action)) &&
+      JSON.stringify(activeProfile.interval) === JSON.stringify(intervalConfig);
+    if (unchanged) return;
+    const profile = { ...activeProfile, actions, interval: intervalConfig };
+    const saveTimer = window.setTimeout(() => {
+      window.antiAfk.saveProfile(profile).then(setProfileStore).catch(error => {
+        notify(error instanceof Error ? error.message : "Не удалось сохранить профиль");
+      });
+    }, 250);
+    return () => window.clearTimeout(saveTimer);
+  }, [profilesLoaded, activeProfile, actions, interval, unit, intervalMode, randomMin, randomMax]);
 
   useEffect(() => {
     if (page === "plugins") void refreshPlugins();
   }, [page]);
+
+  useEffect(() => {
+    if (!capturingHotkey) return;
+    const capture = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const parts: string[] = [];
+      if (event.ctrlKey) parts.push("Ctrl");
+      if (event.altKey) parts.push("Alt");
+      if (event.shiftKey) parts.push("Shift");
+      if (!["Control","Alt","Shift","Meta"].includes(event.key)) parts.push(event.key === " " ? "Space" : event.key.toUpperCase());
+      if (parts.length) {
+        setHotkeys(current => ({ ...current, [capturingHotkey]: parts.join("+") }));
+        setCapturingHotkey(null);
+      }
+    };
+    window.addEventListener("keydown", capture, true);
+    return () => window.removeEventListener("keydown", capture, true);
+  }, [capturingHotkey]);
+
+  useEffect(() => {
+    if (page !== "stats") return;
+    window.antiAfk.getSessions().then(setSessionHistory).catch(() => notify(t("sessionsLoadFailed")));
+  }, [page, status.running]);
+
+  function loadProfileIntoEditor(profile: Profile, preferredUnit?: unknown) {
+    const nextUnit = preferredUnit === "seconds" || preferredUnit === "hours" || preferredUnit === "minutes"
+      ? preferredUnit
+      : "minutes";
+    const multiplier = nextUnit === "seconds" ? 1000 : nextUnit === "minutes" ? 60000 : 3600000;
+    const format = (milliseconds: number) => String(Number((milliseconds / multiplier).toFixed(6)));
+    setActions(profile.actions);
+    setUnit(nextUnit);
+    setIntervalMode(profile.interval.mode);
+    if (profile.interval.mode === "fixed") {
+      setIntervalValue(format(profile.interval.intervalMs));
+      setRandomMin(format(profile.interval.intervalMs));
+      setRandomMax(format(profile.interval.intervalMs));
+    } else {
+      setRandomMin(format(profile.interval.minMs));
+      setRandomMax(format(profile.interval.maxMs));
+      setIntervalValue(format(profile.interval.minMs));
+    }
+  }
+
+  async function applyProfileStore(store: ProfileStore) {
+    setProfileStore(store);
+    const selectedProfile = store.profiles.find(profile => profile.id === store.activeProfileId);
+    if (selectedProfile) loadProfileIntoEditor(selectedProfile, unit);
+  }
 
   async function scanWindows() {
     setDetecting(true);
     try {
       const found = await window.antiAfk.detectWindows();
       setWindows(found);
-      if (found.length && !found.some(w => w.id === selected)) setSelected(found[0].id);
+      if (found.length && !found.some(w => w.id === selected)) {
+        if (!status.running) setSelected(found[0].id);
+        else setSelected("");
+      }
       if (!found.length) setToast(t("toastNoWindows"));
     } catch {
       setToast(t("toastScanFailed"));
@@ -193,13 +353,101 @@ export default function App() {
     }
   }
 
+  function currentProfileValue(): Profile | null {
+    if (!activeProfile) return null;
+    const multiplier = unit === "seconds" ? 1000 : unit === "minutes" ? 60000 : 3600000;
+    try {
+      const intervalConfig = normalizeInterval(intervalMode === "fixed"
+        ? { mode: "fixed", intervalMs: Math.round(Number(interval) * multiplier) }
+        : { mode: "random", minMs: Math.round(Number(randomMin) * multiplier), maxMs: Math.round(Number(randomMax) * multiplier) });
+      return { ...activeProfile, actions, interval: intervalConfig };
+    } catch {
+      return null;
+    }
+  }
+
+  async function saveActiveProfile() {
+    const profile = currentProfileValue();
+    if (!profile) throw new Error(t("randomBoundsInvalid"));
+    const store = await window.antiAfk.saveProfile(profile);
+    setProfileStore(store);
+  }
+
+  async function selectProfile(profileId: string) {
+    try {
+      await saveActiveProfile();
+      await applyProfileStore(await window.antiAfk.selectProfile(profileId));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Не удалось переключить профиль");
+    }
+  }
+
+  async function createProfile() {
+    const name = window.prompt(t("profileNamePrompt"));
+    if (name === null) return;
+    try {
+      await saveActiveProfile();
+      await applyProfileStore(await window.antiAfk.createProfile(name));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Не удалось создать профиль");
+    }
+  }
+
+  async function renameProfile() {
+    if (!activeProfile) return;
+    const name = window.prompt(t("profileNamePrompt"), activeProfile.name);
+    if (name === null) return;
+    try {
+      await saveActiveProfile();
+      await applyProfileStore(await window.antiAfk.renameProfile(activeProfile.id, name));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Не удалось переименовать профиль");
+    }
+  }
+
+  async function copyProfile() {
+    if (!activeProfile) return;
+    try {
+      await saveActiveProfile();
+      await applyProfileStore(await window.antiAfk.copyProfile(activeProfile.id));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Не удалось скопировать профиль");
+    }
+  }
+
+  async function deleteProfile() {
+    if (!activeProfile || !window.confirm(t("deleteProfileConfirm"))) return;
+    try {
+      await applyProfileStore(await window.antiAfk.deleteProfile(activeProfile.id));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Не удалось удалить профиль");
+    }
+  }
+
   async function start() {
     if (!selectedWindow) return notify(t("toastWindowSelect"));
     if (!actions.length) return notify(t("toastActionSelect"));
-    const n = Math.max(5, Number(interval) || 5);
+    if (!activeProfile) return notify(t("profileLoadFailed"));
     const multiplier = unit === "seconds" ? 1000 : unit === "minutes" ? 60000 : 3600000;
+    let intervalConfig: IntervalConfig;
+    try {
+      intervalConfig = normalizeInterval(intervalMode === "fixed"
+        ? { mode: "fixed", intervalMs: Math.round(Number(interval) * multiplier) }
+        : { mode: "random", minMs: Math.round(Number(randomMin) * multiplier), maxMs: Math.round(Number(randomMax) * multiplier) });
+    } catch {
+      return notify(t("randomBoundsInvalid"));
+    }
+    try {
+      await saveActiveProfile();
+    } catch (error) {
+      return notify(error instanceof Error ? error.message : t("randomBoundsInvalid"));
+    }
     const result = await window.antiAfk.start({
-      target: selectedWindow, actions, intervalMs: n * multiplier
+      target: selectedWindow,
+      profileId: activeProfile.id,
+      profileName: activeProfile.name,
+      actions,
+      interval: intervalConfig
     });
     notify(result.ok ? t("started") : result.message);
   }
@@ -207,11 +455,14 @@ export default function App() {
   const nav = [
     { id: "home" as const, label: t("home"), icon: House },
     { id: "keys" as const, label: t("hotkeys"), icon: Keyboard },
-    { id: "log" as const, label: t("log"), icon: ScrollText },
+    { id: "stats" as const, label: t("statistics"), icon: BarChart3 },
     { id: "settings" as const, label: t("settings"), icon: SlidersHorizontal },
     { id: "plugins" as const, label: t("plugins"), icon: Puzzle },
     { id: "about" as const, label: t("about"), icon: Info }
   ];
+  if (showActivityLog) {
+    nav.splice(2, 0, { id: "log", label: t("log"), icon: ScrollText });
+  }
   const showUpdateBanner = settingsLoaded && !updatePromptDismissed &&
     (update.status === "available" || update.status === "downloading" || update.status === "downloaded");
 
@@ -286,7 +537,7 @@ export default function App() {
         })}</nav>
         <div className="sidebar-bottom">
           <div className="sidebar-status"><span className={`status-dot ${status.running ? "on" : ""}`} /><span>{status.running ? (status.paused ? t("paused") : t("working")) : t("notRunning")}</span></div>
-          <div className="version">ANTI-AFK · v1.0.4</div>
+          <div className="version">ANTI-AFK · v1.0.5.1</div>
         </div>
       </aside>
 
@@ -336,14 +587,41 @@ export default function App() {
         {page === "home" && <section className="page">
           <div className="page-heading">
             <div><div className="eyebrow">{t("homeEyebrow")}</div><h1>{t("home")}</h1><p>{t("homeSubtitle")}</p></div>
-            <div className={`running-pill ${status.running ? "running" : ""}`}><span className="status-dot" />{status.running ? (status.paused ? t("paused") : t("working")) : t("notRunning")}</div>
+          </div>
+
+          <div className={`panel home-status ${status.running ? "is-running" : ""}`}>
+            <div className="home-status-main">
+              <span className="home-status-icon"><Activity size={18}/></span>
+              <div>
+                <div className="activity-label">{t("statusLabel")}</div>
+                <strong>{localizeStatus(status.message)}</strong>
+                <div className="activity-time">{status.lastActionAt
+                  ? `${t("lastAction")}: ${new Date(status.lastActionAt).toLocaleTimeString()}`
+                  : t("waiting")}</div>
+              </div>
+              <span className={`running-pill ${status.running ? "running" : ""}`}>
+                <span className={`status-dot ${status.running && !status.paused ? "on" : ""}`} />
+                {status.running ? (status.paused ? t("paused") : t("working")) : t("notRunning")}
+              </span>
+            </div>
+            <div className="home-profile-controls" aria-label={t("profiles")}>
+              <select aria-label={t("profiles")} value={profileStore?.activeProfileId ?? ""} onChange={event => void selectProfile(event.target.value)} disabled={!profileStore || status.running}>
+                {profileStore?.profiles.map(profile => <option value={profile.id} key={profile.id}>{profile.name}</option>)}
+              </select>
+              <div className="profile-buttons">
+                <button className="button secondary small" onClick={() => void createProfile()} disabled={!profileStore}><Plus size={14}/>{t("createProfile")}</button>
+                <button className="button secondary small" onClick={() => void renameProfile()} disabled={!activeProfile}><Pencil size={14}/>{t("renameProfile")}</button>
+                <button className="button secondary small" onClick={() => void copyProfile()} disabled={!activeProfile}><Copy size={14}/>{t("copyProfile")}</button>
+                <button className="button danger small" onClick={() => void deleteProfile()} disabled={!activeProfile || (profileStore?.profiles.length ?? 0) <= 1}><Trash2 size={14}/>{t("deleteProfile")}</button>
+              </div>
+            </div>
           </div>
 
           <div className="panel window-panel">
             <div className="panel-head"><div className="panel-title"><div className="icon-tile"><Monitor size={18}/></div><div><h2>{t("windowTitle")}</h2><p>{t("windowSubtitle")}</p></div></div>
               <button className="button secondary small" onClick={scanWindows} disabled={detecting}><RefreshCw size={15} className={detecting ? "spin" : ""}/>{detecting ? t("searching") : t("refresh")}</button>
             </div>
-            <div className="select-wrap"><Gamepad2 size={18}/><select value={selected} onChange={e => setSelected(e.target.value)}>
+            <div className="select-wrap"><Gamepad2 size={18}/><select value={selected} onChange={e => setSelected(e.target.value)} disabled={status.running}>
               <option value="">{t("chooseWindow")}</option>
               {windows.map(w => <option value={w.id} key={w.id}>{w.title} · {w.processName} · PID {w.pid}</option>)}
             </select><ChevronDown size={16}/></div>
@@ -367,8 +645,21 @@ export default function App() {
             <div className="right-stack">
               <div className="panel interval-panel">
                 <div className="panel-head"><div><h2>{t("interval")}</h2><p>{t("intervalSubtitle")}</p></div><Clock3 size={18} className="muted-icon"/></div>
-                <div className="interval-controls"><input type="number" min="5" value={interval} onChange={e => setIntervalValue(e.target.value)} /><select value={unit} onChange={e => setUnit(e.target.value as any)}><option value="seconds">{t("seconds")}</option><option value="minutes">{t("minutes")}</option><option value="hours">{t("hours")}</option></select></div>
+                <div className="interval-controls">
+                  <select value={intervalMode} onChange={event => setIntervalMode(event.target.value as "fixed" | "random")}>
+                    <option value="fixed">{t("intervalFixed")}</option><option value="random">{t("intervalRandom")}</option>
+                  </select>
+                </div>
+                {intervalMode === "fixed" ? <div className="interval-controls">
+                  <input type="number" min={unit === "seconds" ? 5 : unit === "minutes" ? 0.083333 : 0.001389} step="any" value={interval} onChange={event => setIntervalValue(event.target.value)} />
+                  <select value={unit} onChange={event => setUnit(event.target.value as "seconds" | "minutes" | "hours")}><option value="seconds">{t("seconds")}</option><option value="minutes">{t("minutes")}</option><option value="hours">{t("hours")}</option></select>
+                </div> : <div className="interval-controls">
+                  <label>{t("randomMin")}<input type="number" min={unit === "seconds" ? 5 : unit === "minutes" ? 0.083333 : 0.001389} step="any" value={randomMin} onChange={event => setRandomMin(event.target.value)} /></label>
+                  <label>{t("randomMax")}<input type="number" min={unit === "seconds" ? 5 : unit === "minutes" ? 0.083333 : 0.001389} step="any" value={randomMax} onChange={event => setRandomMax(event.target.value)} /></label>
+                  <select value={unit} onChange={event => setUnit(event.target.value as "seconds" | "minutes" | "hours")}><option value="seconds">{t("seconds")}</option><option value="minutes">{t("minutes")}</option><option value="hours">{t("hours")}</option></select>
+                </div>}
                 <div className="field-note">{t("minInterval")}</div>
+                {intervalMode === "random" && <div className="field-note">{t("randomIntervalHint")}</div>}
               </div>
               <div className="panel run-panel">
                 <div className="panel-head"><div><h2>{t("controls")}</h2><p>{localizeStatus(status.message)}</p></div><Activity size={18} className="muted-icon"/></div>
@@ -381,13 +672,21 @@ export default function App() {
               </div>
             </div>
           </div>
-          <div className="panel activity-panel"><div className="activity-label"><span className="status-dot" />{t("statusLabel")}</div><div className="activity-message">{localizeStatus(status.message)}</div><div className="activity-time">{status.lastActionAt ? `${t("lastAction")}: ${new Date(status.lastActionAt).toLocaleTimeString()}` : t("waiting")}</div></div>
         </section>}
 
         {page === "keys" && <section className="page">
           <div className="page-heading"><div><div className="eyebrow">{t("homeEyebrow")}</div><h1>{t("hotkeys")}</h1><p>{t("keysSubtitle")}</p></div></div>
           <div className="panel keys-panel">
-            {[[t("start"),"F6",t("keyStartDesc")],[t("stop"),"F7",t("keyStopDesc")],[`${t("pause")} / ${t("resume")}`,"F8",t("keyPauseDesc")]].map(([name,key,desc]) => <div className="key-row" key={key}><div><strong>{name}</strong><span>{desc}</span></div><kbd>{key}</kbd></div>)}
+            {([
+              ["start", t("start"), hotkeys.start, t("keyStartDesc")],
+              ["stop", t("stop"), hotkeys.stop, t("keyStopDesc")],
+              ["pause", `${t("pause")} / ${t("resume")}`, hotkeys.pause, t("keyPauseDesc")]
+            ] as [ "start" | "stop" | "pause", string, string, string][]).map(([id,name,key,desc]) =>
+              <div className="key-row" key={id}>
+                <div><strong>{name}</strong><span>{desc}</span></div>
+                <button className={`hotkey-button ${capturingHotkey === id ? "capturing" : ""}`} onClick={() => setCapturingHotkey(id)}><kbd>{capturingHotkey === id ? "..." : key}</kbd><span>Custom</span></button>
+              </div>
+            )}
             <div className="hint"><Info size={15}/>{t("keysTip")}</div>
           </div>
         </section>}
@@ -404,13 +703,30 @@ export default function App() {
           <p className="field-note">{t("localLogNote")}</p>
         </section>}
 
+        {page === "stats" && <section className="page">
+          <div className="page-heading"><div><div className="eyebrow">{t("diagnostics")}</div><h1>{t("statistics")}</h1><p>{t("statisticsSubtitle")}</p></div></div>
+          {status.sessionStats && <SessionCard stats={status.sessionStats} t={t} current />}
+          <div className="stats-list">
+            {sessionHistory.map(session => <SessionCard key={session.id} stats={session} t={t} />)}
+            {!sessionHistory.length && !status.sessionStats && <div className="empty-state panel"><BarChart3 size={28}/><strong>{t("noSessions")}</strong></div>}
+          </div>
+          <p className="field-note">{t("localStatsNote")}</p>
+        </section>}
+
         {page === "settings" && <section className="page">
           <div className="page-heading"><div><div className="eyebrow">{t("personalization")}</div><h1>{t("settings")}</h1><p>{t("settingsSubtitle")}</p></div></div>
           <div className="panel settings-card">
             <div className="settings-section-head"><span className="settings-icon"><Sun size={18}/></span><div><h2>{t("theme")}</h2><p>{t("themeSubtitle")}</p></div></div>
-            <div className="choice-row theme-choices">
-              <button className={`choice-chip ${theme === "light" ? "selected" : ""}`} onClick={() => applySetting(theme, "light", setTheme)}><Sun size={15}/>{t("light")}</button>
-              <button className={`choice-chip ${theme === "dark" ? "selected" : ""}`} onClick={() => applySetting(theme, "dark", setTheme)}><Moon size={15}/>{t("dark")}</button>
+            <div className="choice-grid theme-choices">
+              {([
+                ["dark", "dark"], ["light", "light"], ["midnight", "Midnight"], ["ocean", "Ocean"],
+                ["forest", "Forest"], ["sunset", "Sunset"], ["rose", "Rose"], ["amethyst", "Amethyst"]
+              ] as [ThemeId, string][]).map(([id, label]) =>
+                <button key={id} className={`choice-chip ${theme === id ? "selected" : ""}`} onClick={() => applySetting(theme, id, setTheme)}>
+                  {id === "light" ? <Sun size={15}/> : id === "dark" ? <Moon size={15}/> : <Palette size={15}/>}
+                  {id === "dark" ? t("dark") : id === "light" ? t("light") : label}
+                </button>
+              )}
             </div>
           </div>
           <div className="panel settings-card">
@@ -420,8 +736,10 @@ export default function App() {
                 ["ru", "🇷🇺", "languageRussian"], ["en", "🇺🇸", "languageEnglish"],
                 ["es", "🇪🇸", "languageSpanish"], ["pt", "🇵🇹", "languagePortuguese"],
                 ["ko", "🇰🇷", "languageKorean"], ["ja", "🇯🇵", "languageJapanese"],
-                ["zh", "🇨🇳", "languageChinese"], ["pl", "🇵🇱", "languagePolish"]
-              ].map(([id, flag, label]) => <button className={`choice-chip ${language === id ? "selected" : ""}`} key={id} onClick={() => applySetting(language, id as Language, setLanguage)}><span>{flag}</span>{t(label as LocaleKey)}</button>)}
+                ["zh", "🇨🇳", "languageChinese"], ["pl", "🇵🇱", "languagePolish"],
+                ["fr", "🇫🇷", "French"], ["de", "🇩🇪", "German"], ["tr", "🇹🇷", "Turkish"],
+                ["uk", "🇺🇦", "Ukrainian"], ["it", "🇮🇹", "Italian"], ["nl", "🇳🇱", "Dutch"]
+              ].map(([id, flag, label]) => <button className={`choice-chip ${language === id ? "selected" : ""}`} key={id} onClick={() => applySetting(language, id as Language, setLanguage)}><span>{flag}</span>{["French", "German", "Turkish", "Ukrainian", "Italian", "Dutch"].includes(label) ? label : t(label as LocaleKey)}</button>)}
             </div>
           </div>
           <div className="panel settings-card">
@@ -429,13 +747,38 @@ export default function App() {
             <div className="choice-grid style-choices">
               {[
                 ["minecraft", "minecraftStyle", "pixelStyle"], ["oled", "oled", "pureBlack"],
-                ["nether", "nether", "crimson"], ["end", "end", "endStyle"]
-              ].map(([id, label, description]) => <button className={`style-chip style-${id} ${style === id ? "selected" : ""}`} key={id} onClick={() => applySetting(style, id as StyleId, setStyle)}><span className="style-swatch"/><strong>{t(label as LocaleKey)}</strong><small>{t(description as LocaleKey)}</small></button>)}
+                ["nether", "nether", "crimson"], ["end", "end", "endStyle"],
+                ["aurora", "Aurora", "Northern lights"], ["forest", "Forest", "Natural green"],
+                ["ocean", "Ocean", "Deep blue"], ["sunset", "Sunset", "Warm horizon"],
+                ["graphite", "Graphite", "Modern gray"]
+              ].map(([id, label, description]) => <button className={`style-chip style-${id} ${style === id ? "selected" : ""}`} key={id} onClick={() => applySetting(style, id as StyleId, setStyle)}><span className="style-swatch"/><strong>{["Aurora","Forest","Ocean","Sunset","Graphite"].includes(label) ? label : t(label as LocaleKey)}</strong><small>{["Northern lights","Natural green","Deep blue","Warm horizon","Modern gray"].includes(description) ? description : t(description as LocaleKey)}</small></button>)}
             </div>
           </div>
           <div className="panel settings-card animation-setting">
             <div className="settings-section-head"><span className="settings-icon"><Sparkles size={18}/></span><div><h2>{t("animations")}</h2><p>{t("animationsSubtitle")}</p></div></div>
             <button className="switch-row" aria-pressed={animations} onClick={() => applySetting(animations, !animations, setAnimations)}><span>{t(animations ? "animationsOn" : "animationsOff")}</span><span className={`switch ${animations ? "enabled" : ""}`}><i/></span></button>
+            <label className="overlay-setting-row"><span>{t("animations")}: {animationLevel}%</span><input type="range" min="10" max="100" value={animationLevel} onChange={event => setAnimationLevel(Number(event.target.value))} disabled={!animations}/></label>
+          </div>
+          <div className="panel settings-card animation-setting">
+            <div className="settings-section-head"><span className="settings-icon"><Monitor size={18}/></span><div><h2>{t("traySettings")}</h2><p>{t("traySettingsSubtitle")}</p></div></div>
+            <button className="switch-row" aria-pressed={minimizeToTray} onClick={() => setMinimizeToTray(value => !value)}><span>{t("minimizeToTray")}</span><span className={`switch ${minimizeToTray ? "enabled" : ""}`}><i/></span></button>
+            <button className="switch-row" aria-pressed={launchAtStartup} onClick={() => setLaunchAtStartup(value => !value)}><span>{t("launchAtStartup")}</span><span className={`switch ${launchAtStartup ? "enabled" : ""}`}><i/></span></button>
+            <button className="switch-row" aria-pressed={lowResourceMode} onClick={() => setLowResourceMode(value => !value)}><span>Экономный режим в трей</span><span className={`switch ${lowResourceMode ? "enabled" : ""}`}><i/></span></button>
+          </div>
+          <div className="panel settings-card animation-setting">
+            <div className="settings-section-head"><span className="settings-icon"><Puzzle size={18}/></span><div><h2>{t("addons")}</h2><p>{t("addonsSubtitle")}</p></div></div>
+            <button className="switch-row" aria-pressed={showActivityLog} onClick={() => {
+              const nextValue = !showActivityLog;
+              setShowActivityLog(nextValue);
+              if (!nextValue && page === "log") setPage("settings");
+            }}><span>{t("showActivityLog")}</span><span className={`switch ${showActivityLog ? "enabled" : ""}`}><i/></span></button>
+          </div>
+          <div className="panel settings-card">
+            <div className="settings-section-head"><span className="settings-icon"><Clock3 size={18}/></span><div><h2>{t("overlaySettings")}</h2><p>{t("overlaySettingsSubtitle")}</p></div></div>
+            <label className="overlay-setting-row"><span>{t("overlayOpacity")}: {overlayOpacity}%</span><input type="range" min="35" max="100" value={overlayOpacity} onChange={event => setOverlayOpacity(Number(event.target.value))}/></label>
+            <label className="overlay-setting-row"><span>{t("overlaySize")}</span><select value={overlaySize} onChange={event => setOverlaySize(event.target.value as "compact" | "normal" | "large")}>
+              <option value="compact">{t("overlayCompact")}</option><option value="normal">{t("overlayNormal")}</option><option value="large">{t("overlayLarge")}</option>
+            </select></label>
           </div>
           <div className="hint settings-roadmap"><Info size={15}/>{t("settingsAppliedHint")}</div>
         </section>}
@@ -500,7 +843,7 @@ export default function App() {
 
         {page === "about" && <section className="page">
           <div className="page-heading"><div><div className="eyebrow">{t("application")}</div><h1>{t("about")}</h1><p>{t("aboutSubtitle")}</p></div></div>
-          <div className="panel about-hero"><img className="about-logo" src={logo} alt="Anti-AFK" /><div><h2>Anti-AFK</h2><p>{t("appSummary")}</p><span className="version-tag">v1.0.4</span></div></div>
+          <div className="panel about-hero"><img className="about-logo" src={logo} alt="Anti-AFK" /><div><h2>Anti-AFK</h2><p>{t("appSummary")}</p><span className="version-tag">v1.0.5.1</span></div></div>
           <div className="panel update-panel"><div className="panel-head"><div><h2>{t("updates")}</h2><p>{localizeUpdateMessage()}</p></div><Download size={19} className="muted-icon"/></div>
             {update.version && <div className="available-version">{t("availableVersion")}: <strong>{update.version}</strong></div>}
             <div className="update-actions"><button className="button secondary" onClick={() => window.antiAfk.checkUpdates()} disabled={update.status === "checking" || update.status === "downloading"}><RefreshCw size={15}/>{t("checkUpdates")}</button>

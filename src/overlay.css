@@ -24,6 +24,14 @@
   user-select: none;
 }
 
+.action-overlay.overlay-compact {
+  padding: 8px 10px 7px;
+}
+
+.action-overlay.overlay-large {
+  padding: 14px 16px 12px;
+}
+
 .overlay-header,
 .overlay-header > span,
 .overlay-timer {
@@ -41,6 +49,16 @@
 
 .overlay-header > span {
   gap: 7px;
+}
+
+.overlay-profile {
+  max-width: 115px;
+  overflow: hidden;
+  color: rgba(223, 255, 232, .72);
+  font-size: 9px;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .overlay-led {
@@ -117,6 +135,32 @@
   font-size: 8px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.overlay-controls {
+  display: flex;
+  justify-content: flex-end;
+  gap: 5px;
+  margin-top: 5px;
+  -webkit-app-region: no-drag;
+}
+
+.overlay-controls button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid rgba(160, 255, 200, .2);
+  border-radius: 6px;
+  padding: 3px 6px;
+  color: rgba(241, 255, 245, .82);
+  background: rgba(255, 255, 255, .08);
+  font-size: 8px;
+  cursor: pointer;
+}
+
+.overlay-controls button:disabled {
+  opacity: .5;
+  cursor: default;
 }
 
 :root[data-animations="false"] .overlay-progress span {

@@ -312,6 +312,285 @@ button.choice-chip:not(:disabled):hover {
   color: var(--text);
 }
 
+.profile-panel {
+  margin-bottom: 17px;
+  padding: 18px 20px;
+}
+
+.profile-controls {
+  display: grid;
+  grid-template-columns: minmax(160px, .7fr) 1.3fr;
+  gap: 12px;
+}
+
+.profile-controls > select,
+.overlay-setting-row select {
+  min-width: 0;
+  height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0 10px;
+  color: var(--text);
+  background: var(--panel2);
+}
+
+.profile-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.theme-choices {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+}
+
+.hotkey-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.hotkey-button kbd {
+  min-width: 58px;
+  text-align: center;
+}
+
+.hotkey-button.capturing kbd {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.sidebar {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  background:
+    radial-gradient(ellipse at 0 0, color-mix(in srgb, var(--accent) 8%, transparent), transparent 55%),
+    var(--sidebar);
+}
+
+.nav-item {
+  position: relative;
+  min-height: 46px;
+  border: 1px solid transparent;
+  transition: background .18s ease, color .18s ease, border-color .18s ease, transform .18s ease;
+}
+
+.nav-item:hover {
+  transform: translateX(2px);
+}
+
+.nav-item.active {
+  border-color: color-mix(in srgb, var(--accent) 18%, transparent);
+  background: linear-gradient(100deg, color-mix(in srgb, var(--accent-bg) 92%, transparent), transparent);
+}
+
+.nav-item.active::before {
+  position: absolute;
+  top: 9px;
+  bottom: 9px;
+  left: 0;
+  width: 3px;
+  border-radius: 0 4px 4px 0;
+  background: var(--accent);
+  content: "";
+}
+
+.home-status {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  align-items: center;
+  gap: 15px 20px;
+  margin-bottom: 17px;
+  padding: 17px 20px;
+  border-left: 3px solid var(--border);
+}
+
+.home-status.is-running {
+  border-left-color: var(--accent);
+}
+
+.home-status-main {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+}
+
+.home-status-icon {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  place-items: center;
+  border-radius: 11px;
+  color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.home-status-main > div {
+  min-width: 0;
+  flex: 1;
+}
+
+.home-status-main strong {
+  display: block;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-status-main .activity-label {
+  margin-bottom: 5px;
+}
+
+.home-status-main .activity-time {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-status-main .running-pill {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.home-profile-controls {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.home-profile-controls > select {
+  min-width: 120px;
+  max-width: 190px;
+  height: 34px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0 9px;
+  color: var(--text);
+  background: var(--panel2);
+}
+
+.home-profile-controls .profile-buttons {
+  justify-content: flex-end;
+}
+
+.interval-controls + .interval-controls {
+  margin-top: 8px;
+}
+
+.interval-controls label {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.interval-controls label input {
+  width: 100%;
+}
+
+.stats-list {
+  display: grid;
+  gap: 12px;
+}
+
+.session-card {
+  padding: 16px 18px;
+}
+
+.session-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.session-card-head h2 {
+  margin-bottom: 5px;
+}
+
+.session-card-head span:not(.running-pill) {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.session-metrics {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.session-metrics > span {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.session-metrics strong {
+  color: var(--text);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.overlay-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+  padding: 10px 0;
+  color: var(--text);
+  font-size: 11px;
+}
+
+.overlay-setting-row input[type="range"] {
+  width: min(260px, 55%);
+  accent-color: var(--accent);
+}
+
+.overlay-setting-row select {
+  width: min(200px, 45%);
+}
+
+@media (max-width: 860px) {
+  .profile-controls {
+    grid-template-columns: 1fr;
+  }
+
+  .home-status {
+    grid-template-columns: 1fr;
+  }
+
+  .home-profile-controls {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .home-profile-controls .profile-buttons {
+    justify-content: flex-start;
+  }
+
+  .session-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 .overlay-toggle {
   margin-top: 12px;
 }
@@ -709,6 +988,27 @@ button.choice-chip:not(:disabled):hover {
 
   .nav-item {
     min-height: 42px;
+  }
+
+  .home-status {
+    padding: 14px;
+  }
+
+  .home-status-main {
+    flex-wrap: wrap;
+  }
+
+  .home-status-main .running-pill {
+    margin-left: auto;
+  }
+
+  .home-profile-controls {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .home-profile-controls > select {
+    max-width: none;
   }
 
   .log-entry {

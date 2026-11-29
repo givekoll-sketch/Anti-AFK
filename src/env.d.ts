@@ -1,15 +1,8 @@
+import type { AppSettings, MinecraftWindow, Profile, ProfileStore, RuntimeStatus, SessionStats, StartConfig } from "../electron/shared";
+
 export {};
 
-type MinecraftWindow = { id: string; title: string; processName: string; pid: number };
 type ActionName = "camera" | "jump" | "walk";
-type RuntimeStatus = {
-  running: boolean;
-  paused: boolean;
-  message: string;
-  lastActionAt: number | null;
-  nextActionAt: number | null;
-  intervalMs: number;
-};
 type UpdateState = {
   status: "idle" | "checking" | "available" | "latest" | "downloading" | "downloaded" | "error";
   message: string;
@@ -31,12 +24,22 @@ declare global {
   interface Window {
     antiAfk: {
       detectWindows: () => Promise<MinecraftWindow[]>;
-      start: (config: { target: MinecraftWindow; actions: ActionName[]; intervalMs: number }) => Promise<{ ok: boolean; message: string }>;
+      onWindowsChanged: (callback: (windows: MinecraftWindow[]) => void) => () => void;
+      start: (config: StartConfig) => Promise<{ ok: boolean; message: string }>;
       stop: () => Promise<void>;
       pause: () => Promise<void>;
       getStatus: () => Promise<RuntimeStatus>;
-      saveSettings: (settings: unknown) => Promise<void>;
+      saveSettings: (settings: AppSettings) => Promise<void>;
       loadSettings: () => Promise<any>;
+      onSettings: (callback: (settings: AppSettings) => void) => () => void;
+      getProfiles: () => Promise<ProfileStore>;
+      selectProfile: (profileId: string) => Promise<ProfileStore>;
+      saveProfile: (profile: Profile) => Promise<ProfileStore>;
+      createProfile: (name: string) => Promise<ProfileStore>;
+      renameProfile: (profileId: string, name: string) => Promise<ProfileStore>;
+      copyProfile: (profileId: string) => Promise<ProfileStore>;
+      deleteProfile: (profileId: string) => Promise<ProfileStore>;
+      getSessions: () => Promise<SessionStats[]>;
       checkUpdates: () => Promise<void>;
       getUpdateState: () => Promise<UpdateState>;
       downloadUpdate: () => Promise<void>;

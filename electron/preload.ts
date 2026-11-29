@@ -1,13 +1,32 @@
 import { contextBridge, ipcRenderer } from "electron";
+import type { ActionName, AppSettings, Profile, ProfileStore, RuntimeStatus, SessionStats, StartConfig, MinecraftWindow } from "./shared";
 
 contextBridge.exposeInMainWorld("antiAfk", {
   detectWindows: () => ipcRenderer.invoke("minecraft:detect"),
+  onWindowsChanged: (callback: (windows: MinecraftWindow[]) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, windows: MinecraftWindow[]) => callback(windows);
+    ipcRenderer.on("minecraft:windows-changed", listener);
+    return () => ipcRenderer.removeListener("minecraft:windows-changed", listener);
+  },
   start: (config: StartConfig) => ipcRenderer.invoke("afk:start", config),
   stop: () => ipcRenderer.invoke("afk:stop"),
   pause: () => ipcRenderer.invoke("afk:pause"),
   getStatus: () => ipcRenderer.invoke("afk:status"),
-  saveSettings: (settings: unknown) => ipcRenderer.invoke("settings:save", settings),
+  saveSettings: (settings: AppSettings) => ipcRenderer.invoke("settings:save", settings),
   loadSettings: () => ipcRenderer.invoke("settings:load"),
+  onSettings: (callback: (settings: AppSettings) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, settings: AppSettings) => callback(settings);
+    ipcRenderer.on("settings:updated", listener);
+    return () => ipcRenderer.removeListener("settings:updated", listener);
+  },
+  getProfiles: () => ipcRenderer.invoke("profiles:list"),
+  selectProfile: (profileId: string) => ipcRenderer.invoke("profiles:select", profileId),
+  saveProfile: (profile: Profile) => ipcRenderer.invoke("profiles:save", profile),
+  createProfile: (name: string) => ipcRenderer.invoke("profiles:create", name),
+  renameProfile: (profileId: string, name: string) => ipcRenderer.invoke("profiles:rename", profileId, name),
+  copyProfile: (profileId: string) => ipcRenderer.invoke("profiles:copy", profileId),
+  deleteProfile: (profileId: string) => ipcRenderer.invoke("profiles:delete", profileId),
+  getSessions: () => ipcRenderer.invoke("stats:list"),
   checkUpdates: () => ipcRenderer.invoke("updates:check"),
   getUpdateState: () => ipcRenderer.invoke("updates:state"),
   downloadUpdate: () => ipcRenderer.invoke("updates:download"),
@@ -39,21 +58,7 @@ contextBridge.exposeInMainWorld("antiAfk", {
   }
 });
 
-export type MinecraftWindow = { id: string; title: string; processName: string; pid: number };
-export type ActionName = "camera" | "jump" | "walk";
-export type StartConfig = {
-  target: MinecraftWindow;
-  actions: ActionName[];
-  intervalMs: number;
-};
-export type RuntimeStatus = {
-  running: boolean;
-  paused: boolean;
-  message: string;
-  lastActionAt: number | null;
-  nextActionAt: number | null;
-  intervalMs: number;
-};
+export type { ActionName, AppSettings, IntervalConfig, MinecraftWindow, Profile, ProfileStore, RuntimeStatus, SessionStats, StartConfig } from "./shared";
 export type UpdateState = {
   status: "idle" | "checking" | "available" | "latest" | "downloading" | "downloaded" | "error";
   message: string;
@@ -75,12 +80,22 @@ declare global {
   interface Window {
     antiAfk: {
       detectWindows: () => Promise<MinecraftWindow[]>;
+      onWindowsChanged: (callback: (windows: MinecraftWindow[]) => void) => () => void;
       start: (config: StartConfig) => Promise<{ ok: boolean; message: string }>;
       stop: () => Promise<void>;
       pause: () => Promise<void>;
       getStatus: () => Promise<RuntimeStatus>;
-      saveSettings: (settings: unknown) => Promise<void>;
+      saveSettings: (settings: AppSettings) => Promise<void>;
       loadSettings: () => Promise<any>;
+      onSettings: (callback: (settings: AppSettings) => void) => () => void;
+      getProfiles: () => Promise<ProfileStore>;
+      selectProfile: (profileId: string) => Promise<ProfileStore>;
+      saveProfile: (profile: Profile) => Promise<ProfileStore>;
+      createProfile: (name: string) => Promise<ProfileStore>;
+      renameProfile: (profileId: string, name: string) => Promise<ProfileStore>;
+      copyProfile: (profileId: string) => Promise<ProfileStore>;
+      deleteProfile: (profileId: string) => Promise<ProfileStore>;
+      getSessions: () => Promise<SessionStats[]>;
       checkUpdates: () => Promise<void>;
       getUpdateState: () => Promise<UpdateState>;
       downloadUpdate: () => Promise<void>;

@@ -1,19 +1,24 @@
 import { useEffect, useState } from "react";
-import { Clock3, X } from "lucide-react";
+import { Clock3, Pause, Square, X } from "lucide-react";
 import { translate, type Language, type LocaleKey } from "./locales";
+import type { RuntimeStatus } from "../electron/shared";
 import "./overlay.css";
 
 export default function Overlay() {
-  const [status, setStatus] = useState({
+  const [status, setStatus] = useState<RuntimeStatus>({
     running: true,
     paused: false,
     message: "Подготавливаем таймер",
     lastActionAt: null as number | null,
     nextActionAt: null as number | null,
-    intervalMs: 300000
+    intervalMs: 300000,
+    profileName: null,
+    sessionStats: null
   });
   const [now, setNow] = useState(Date.now());
   const [language, setLanguage] = useState<Language>("ru");
+  const [opacity, setOpacity] = useState(80);
+  const [size, setSize] = useState<"compact" | "normal" | "large">("normal");
 
   useEffect(() => {
     document.documentElement.dataset.overlay = "true";
@@ -22,16 +27,27 @@ export default function Overlay() {
       if (settings?.language && ["ru", "en", "es", "pt", "ko", "ja", "zh", "pl"].includes(settings.language)) {
         setLanguage(settings.language);
       }
+      if (Number.isFinite(settings?.overlayOpacity)) setOpacity(Math.min(100, Math.max(35, settings.overlayOpacity)));
+      if (["compact", "normal", "large"].includes(settings?.overlaySize)) setSize(settings.overlaySize);
       if (typeof settings?.animations === "boolean") {
         document.documentElement.dataset.animations = String(settings.animations);
       }
     }).catch(error => console.error("Не удалось загрузить настройки таймера:", error));
     const offStatus = window.antiAfk.onStatus(setStatus);
+    const offSettings = window.antiAfk.onSettings(settings => {
+      if (settings.language) setLanguage(settings.language);
+      if (Number.isFinite(settings.overlayOpacity)) setOpacity(Math.min(100, Math.max(35, settings.overlayOpacity)));
+      if (settings.overlaySize) setSize(settings.overlaySize);
+      if (typeof settings.animations === "boolean") {
+        document.documentElement.dataset.animations = String(settings.animations);
+      }
+    });
     const tick = window.setInterval(() => setNow(Date.now()), 250);
     return () => {
       document.documentElement.dataset.overlay = "false";
       window.clearInterval(tick);
       offStatus();
+      offSettings();
     };
   }, []);
 
@@ -59,9 +75,10 @@ export default function Overlay() {
   const statusLabel = statusKey ? translate(language, statusKey) : status.message;
 
   return (
-    <main className="action-overlay" aria-label="Таймер Anti-AFK">
+    <main className={`action-overlay overlay-${size}`} style={{ opacity: opacity / 100 }} aria-label="Таймер Anti-AFK">
       <header className="overlay-header">
         <span><span className={`overlay-led ${status.paused ? "paused" : ""}`} />ANTI-AFK</span>
+        <strong className="overlay-profile">{status.profileName ?? ""}</strong>
         <button className="overlay-close" onClick={() => void window.antiAfk.closeOverlay()} aria-label={translate(language, "closeTimer")}>
           <X size={14} />
         </button>
@@ -73,6 +90,14 @@ export default function Overlay() {
       </div>
       <div className="overlay-progress"><span style={{ width: `${progress}%` }} /></div>
       <div className="overlay-message">{statusLabel || translate(language, "preparingTimer")}</div>
+      <div className="overlay-controls">
+        <button onClick={() => void window.antiAfk.pause()} disabled={!status.running} aria-label={translate(language, status.paused ? "resume" : "pause")}>
+          <Pause size={12}/>{translate(language, status.paused ? "resume" : "pause")}
+        </button>
+        <button onClick={() => void window.antiAfk.stop()} disabled={!status.running} aria-label={translate(language, "stop")}>
+          <Square size={11}/>{translate(language, "stop")}
+        </button>
+      </div>
     </main>
   );
 }

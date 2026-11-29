@@ -1,29 +1,45 @@
-import { app, BrowserWindow, ipcMain, globalShortcut, shell, screen } from "electron";
+import { app, BrowserWindow, ipcMain, globalShortcut, shell, screen, Menu, Tray } from "electron";
 import { autoUpdater } from "electron-updater";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { chooseIntervalMs, migrateLegacyProfile, normalizeInterval, validateProfile } from "./domain";
+import type { ActionName, AppSettings, IntervalConfig, MinecraftWindow, Profile, ProfileStore, RuntimeStatus, SessionStats, StartConfig } from "./shared";
 
 const execFileAsync = promisify(execFile);
 let mainWindow: BrowserWindow | null = null;
 let overlayWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
 let timer: NodeJS.Timeout | null = null;
-let runtime = {
+let windowScanTimer: NodeJS.Timeout | null = null;
+let siosUpdateTimer: NodeJS.Timeout | null = null;
+let runtime: RuntimeStatus = {
   running: false,
   paused: false,
   message: "Ожидание запуска",
   lastActionAt: null as number | null,
   nextActionAt: null as number | null,
-  intervalMs: 300000
+  intervalMs: 300000,
+  profileName: null,
+  sessionStats: null
 };
-let activeConfig: any = null;
+let activeConfig: StartConfig | null = null;
+let knownMinecraftWindows: MinecraftWindow[] = [];
+let activeProfileStore: ProfileStore = { profiles: [], activeProfileId: "" };
+let sessionHistory: SessionStats[] = [];
+let appSettings: AppSettings = {};
 let settingsPath = "";
+let profilesPath = "";
+let sessionsPath = "";
+let cycleInFlight = false;
+let runtimeGeneration = 0;
+let isQuitting = false;
 type UpdateStatus = "idle" | "checking" | "available" | "latest" | "downloading" | "downloaded" | "error";
 type UpdateState = { status: UpdateStatus; message: string; version?: string };
 type LogLevel = "info" | "warning" | "error";
 type AppLogEntry = { timestamp: string; level: LogLevel; message: string };
-type ActionName = "camera" | "jump" | "walk";
 type PluginManifest = {
   id: string;
   name: string;
@@ -43,6 +59,261 @@ type ActionAttempt = "performed" | "unfocused" | "error" | "inactive";
 const pluginCatalogUrl = "https://raw.githubusercontent.com/givekoll-sketch/Anti-AFK/main/plugins/catalog.json";
 const pluginPackagePrefix = "https://raw.githubusercontent.com/givekoll-sketch/Anti-AFK/main/plugins/packages/";
 const allowedActions = new Set<ActionName>(["camera", "jump", "walk"]);
+
+function isMissingFile(error: unknown) {
+  return Boolean(error && typeof error === "object" && "code" in error && error.code === "ENOENT");
+}
+
+function readJsonFile(filePath: string): unknown {
+  return JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
+}
+
+function writeJsonAtomically(filePath: string, value: unknown) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const temporaryPath = `${filePath}.tmp`;
+  fs.writeFileSync(temporaryPath, JSON.stringify(value, null, 2), "utf8");
+  fs.renameSync(temporaryPath, filePath);
+}
+
+function validateProfileStore(value: unknown): ProfileStore {
+  if (!value || typeof value !== "object") throw new Error("Хранилище профилей имеет неверный формат");
+  const store = value as Record<string, unknown>;
+  if (!Array.isArray(store.profiles) || store.profiles.length === 0) {
+    throw new Error("Хранилище должно содержать хотя бы один профиль");
+  }
+  const profiles = store.profiles.map(validateProfile);
+  if (new Set(profiles.map(profile => profile.id)).size !== profiles.length) {
+    throw new Error("Идентификаторы профилей должны быть уникальными");
+  }
+  if (typeof store.activeProfileId !== "string" ||
+    !profiles.some(profile => profile.id === store.activeProfileId)) {
+    throw new Error("Не найден выбранный профиль");
+  }
+  return { profiles, activeProfileId: store.activeProfileId };
+}
+
+function validateSession(value: unknown): SessionStats {
+  if (!value || typeof value !== "object") throw new Error("Запись сессии имеет неверный формат");
+  const session = value as Record<string, unknown>;
+  const counts = session.actionCounts as Record<string, unknown> | null;
+  if (typeof session.id !== "string" || typeof session.profileName !== "string" ||
+    !Number.isSafeInteger(session.startedAt) ||
+    (session.endedAt !== null && !Number.isSafeInteger(session.endedAt)) ||
+    !Number.isSafeInteger(session.cycles) || Number(session.cycles) < 0 ||
+    !Number.isSafeInteger(session.errors) || Number(session.errors) < 0 ||
+    !counts || !["camera", "jump", "walk"].every(action =>
+      Number.isSafeInteger(counts[action]) && Number(counts[action]) >= 0)) {
+    throw new Error("Запись сессии не прошла проверку");
+  }
+  return {
+    id: session.id,
+    profileName: session.profileName,
+    startedAt: Number(session.startedAt),
+    endedAt: session.endedAt === null ? null : Number(session.endedAt),
+    cycles: Number(session.cycles),
+    actionCounts: {
+      camera: Number(counts.camera),
+      jump: Number(counts.jump),
+      walk: Number(counts.walk)
+    },
+    errors: Number(session.errors)
+  };
+}
+
+function persistProfiles() {
+  writeJsonAtomically(profilesPath, activeProfileStore);
+}
+
+function replaceProfileStore(value: ProfileStore) {
+  const nextStore = validateProfileStore(value);
+  writeJsonAtomically(profilesPath, nextStore);
+  activeProfileStore = nextStore;
+  refreshInactiveConfig();
+  return activeProfileStore;
+}
+
+function persistSessions() {
+  writeJsonAtomically(sessionsPath, sessionHistory.slice(0, 100));
+}
+
+function loadSettingsFromDisk(): AppSettings {
+  try {
+    const saved = readJsonFile(settingsPath);
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) {
+      throw new Error("Файл настроек имеет неверный формат");
+    }
+    return saved as AppSettings;
+  } catch (error) {
+    if (isMissingFile(error)) return {};
+    throw error;
+  }
+}
+
+function loadProfileStore() {
+  try {
+    activeProfileStore = validateProfileStore(readJsonFile(profilesPath));
+  } catch (error) {
+    if (!isMissingFile(error)) throw error;
+    const profile = migrateLegacyProfile(appSettings);
+    activeProfileStore = { profiles: [profile], activeProfileId: profile.id };
+    persistProfiles();
+    writeLog("info", "Создан профиль из текущих настроек");
+  }
+}
+
+function loadSessionHistory() {
+  try {
+    const saved = readJsonFile(sessionsPath);
+    if (!Array.isArray(saved)) throw new Error("История сессий имеет неверный формат");
+    sessionHistory = saved.slice(0, 100).map(validateSession);
+  } catch (error) {
+    if (isMissingFile(error)) {
+      sessionHistory = [];
+      return;
+    }
+    throw error;
+  }
+}
+
+function activeProfile() {
+  return activeProfileStore.profiles.find(profile => profile.id === activeProfileStore.activeProfileId) ?? null;
+}
+
+function refreshInactiveConfig() {
+  if (runtime.running) return;
+  const profile = activeProfile();
+  const target = knownMinecraftWindows.find(window => window.id === String(appSettings.selected ?? ""));
+  if (!profile || !target || !profile.actions.length) {
+    if (activeConfig) {
+      activeConfig = null;
+      updateTrayMenu();
+    }
+    return;
+  }
+  const configChanged = !activeConfig || activeConfig.target.id !== target.id ||
+    activeConfig.profileId !== profile.id || activeConfig.profileName !== profile.name ||
+    JSON.stringify(activeConfig.actions) !== JSON.stringify(profile.actions) ||
+    JSON.stringify(activeConfig.interval) !== JSON.stringify(profile.interval);
+  activeConfig = {
+    target,
+    profileId: profile.id,
+    profileName: profile.name,
+    actions: profile.actions,
+    interval: profile.interval
+  };
+  if (configChanged) updateTrayMenu();
+}
+
+function updateSessionStats(update: (current: SessionStats) => SessionStats) {
+  if (!runtime.sessionStats) return;
+  runtime.sessionStats = update(runtime.sessionStats);
+}
+
+function recordSessionError() {
+  updateSessionStats(current => ({ ...current, errors: current.errors + 1 }));
+}
+
+function archiveActiveSession() {
+  if (runtime.sessionStats?.endedAt === null) {
+    const finished = { ...runtime.sessionStats, endedAt: Date.now() };
+    sessionHistory.unshift(finished);
+    sessionHistory = sessionHistory.slice(0, 100);
+    try {
+      persistSessions();
+    } catch (error) {
+      writeLog("error", `Не удалось сохранить статистику сессии: ${getErrorMessage(error)}`);
+    }
+  }
+}
+
+function handleTargetLost() {
+  runtimeGeneration += 1;
+  if (timer) clearTimeout(timer);
+  timer = null;
+  activeConfig = null;
+  archiveActiveSession();
+  runtime = {
+    ...runtime,
+    running: false,
+    paused: false,
+    message: "Окно Minecraft больше недоступно — выберите его заново",
+    nextActionAt: null,
+    sessionStats: null
+  };
+  closeOverlayWindow();
+  publishStatus();
+  updateTrayMenu();
+  writeLog("warning", "Выбранное окно Minecraft закрыто; выберите обнаруженный клиент и запустите новую сессию");
+}
+
+function getTrayLabels() {
+  const labels: Record<string, { open: string; start: string; pause: string; resume: string; stop: string; quit: string }> = {
+    ru: { open: "Открыть Anti-AFK", start: "Запустить", pause: "Пауза", resume: "Продолжить", stop: "Остановить", quit: "Выход" },
+    en: { open: "Open Anti-AFK", start: "Start", pause: "Pause", resume: "Resume", stop: "Stop", quit: "Quit" },
+    es: { open: "Abrir Anti-AFK", start: "Iniciar", pause: "Pausar", resume: "Continuar", stop: "Detener", quit: "Salir" },
+    pt: { open: "Abrir Anti-AFK", start: "Iniciar", pause: "Pausar", resume: "Continuar", stop: "Parar", quit: "Sair" },
+    ko: { open: "Anti-AFK 열기", start: "시작", pause: "일시 정지", resume: "계속", stop: "중지", quit: "종료" },
+    ja: { open: "Anti-AFK を開く", start: "開始", pause: "一時停止", resume: "再開", stop: "停止", quit: "終了" },
+    zh: { open: "打开 Anti-AFK", start: "启动", pause: "暂停", resume: "继续", stop: "停止", quit: "退出" },
+    pl: { open: "Otwórz Anti-AFK", start: "Uruchom", pause: "Wstrzymaj", resume: "Wznów", stop: "Zatrzymaj", quit: "Zakończ" }
+  };
+  return labels[appSettings.language ?? "ru"] ?? labels.ru;
+}
+
+function updateTrayMenu() {
+  if (!tray) return;
+  const labels = getTrayLabels();
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: labels.open, click: () => showMainWindow() },
+    { type: "separator" },
+    { label: labels.start, enabled: !runtime.running && !cycleInFlight && activeConfig !== null && activeConfig.actions.length > 0, click: () => {
+      if (activeConfig) startRuntime(activeConfig);
+    } },
+    { label: runtime.paused ? labels.resume : labels.pause, enabled: runtime.running, click: () => togglePause() },
+    { label: labels.stop, enabled: runtime.running, click: () => stopRuntime() },
+    { type: "separator" },
+    { label: labels.quit, click: () => {
+      isQuitting = true;
+      stopRuntime();
+      app.quit();
+    } }
+  ]));
+}
+
+function createTray() {
+  if (process.platform !== "win32" || tray) return;
+  tray = new Tray(path.join(__dirname, "../assets/tray.png"));
+  tray.setToolTip("Anti-AFK");
+  tray.on("click", () => showMainWindow());
+  tray.on("double-click", () => showMainWindow());
+  updateTrayMenu();
+}
+
+function showMainWindow() {
+  if (!mainWindow) createWindow();
+  mainWindow?.show();
+  mainWindow?.focus();
+}
+
+function scheduleWindowScan() {
+  if (windowScanTimer) clearInterval(windowScanTimer);
+  const scanInterval = appSettings.lowResourceMode && mainWindow && !mainWindow.isVisible() ? 15000 : 5000;
+  windowScanTimer = setInterval(() => {
+    void detectMinecraftWindows(false).then(windows => {
+      knownMinecraftWindows = windows;
+      mainWindow?.webContents.send("minecraft:windows-changed", windows);
+      refreshInactiveConfig();
+      if (runtime.running && activeConfig && !windows.some(window => window.pid === activeConfig?.target.pid)) {
+        handleTargetLost();
+      } else if (activeConfig && !windows.some(window => window.pid === activeConfig?.target.pid)) {
+        activeConfig = null;
+        updateTrayMenu();
+      }
+    }).catch(error => {
+      writeLog("error", `Не удалось обновить список окон Minecraft: ${getErrorMessage(error)}`);
+    });
+  }, scanInterval);
+}
 
 function writeLog(level: LogLevel, message: string) {
   const entry: AppLogEntry = { timestamp: new Date().toISOString(), level, message };
@@ -237,10 +508,33 @@ function createWindow() {
   } else {
     mainWindow.loadFile(path.join(__dirname, "../dist/index.html"));
   }
+  mainWindow.on("close", event => {
+    if (appSettings.minimizeToTray === true && !isQuitting && tray) {
+      event.preventDefault();
+      mainWindow?.hide();
+      if (appSettings.lowResourceMode) {
+        closeOverlayWindow();
+        scheduleWindowScan();
+      }
+    }
+  });
   mainWindow.on("closed", () => {
     mainWindow = null;
-    closeOverlayWindow();
+    if (isQuitting || appSettings.minimizeToTray !== true) closeOverlayWindow();
   });
+}
+
+function getOverlayDimensions() {
+  if (appSettings.overlaySize === "compact") return { width: 240, height: 124 };
+  if (appSettings.overlaySize === "large") return { width: 320, height: 140 };
+  return { width: 270, height: 126 };
+}
+
+function publishOverlaySettings() {
+  if (!overlayWindow) return;
+  const { width, height } = getOverlayDimensions();
+  overlayWindow.setSize(width, height);
+  overlayWindow.webContents.send("settings:updated", appSettings);
 }
 
 function showOverlayWindow() {
@@ -250,18 +544,24 @@ function showOverlayWindow() {
     return;
   }
   const { workArea } = screen.getPrimaryDisplay();
+  const overlayDimensions = getOverlayDimensions();
+  const overlayX = Number.isFinite(appSettings.overlayX)
+    ? Math.min(workArea.x + workArea.width - overlayDimensions.width, Math.max(workArea.x, Number(appSettings.overlayX)))
+    : workArea.x + workArea.width - overlayDimensions.width - 24;
+  const overlayY = Number.isFinite(appSettings.overlayY)
+    ? Math.min(workArea.y + workArea.height - overlayDimensions.height, Math.max(workArea.y, Number(appSettings.overlayY)))
+    : workArea.y + workArea.height - overlayDimensions.height - 24;
   overlayWindow = new BrowserWindow({
-    x: workArea.x + workArea.width - 270,
-    y: workArea.y + 48,
-    width: 250,
-    height: 94,
+    x: overlayX,
+    y: overlayY,
+    ...overlayDimensions,
     frame: false,
     transparent: true,
     backgroundColor: "#00000000",
     alwaysOnTop: true,
     skipTaskbar: true,
     resizable: false,
-    focusable: false,
+    focusable: true,
     hasShadow: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -269,6 +569,13 @@ function showOverlayWindow() {
       nodeIntegration: false,
       sandbox: true
     }
+  });
+  overlayWindow.on("move", () => {
+    if (!overlayWindow) return;
+    const [overlayX, overlayY] = overlayWindow.getPosition();
+    appSettings = { ...appSettings, overlayX, overlayY };
+    try { writeJsonAtomically(settingsPath, appSettings); }
+    catch (error) { writeLog("error", `Не удалось сохранить позицию оверлея: ${getErrorMessage(error)}`); }
   });
   overlayWindow.on("closed", () => { overlayWindow = null; });
   const loadOverlay = app.isPackaged
@@ -294,7 +601,7 @@ async function runPowerShell(script: string): Promise<string> {
   return stdout.trim();
 }
 
-async function detectMinecraftWindows() {
+async function detectMinecraftWindows(logResult = true) {
   const script = String.raw`
     $items = Get-Process -ErrorAction SilentlyContinue |
       Where-Object {
@@ -316,20 +623,23 @@ async function detectMinecraftWindows() {
   if (!output) return [];
   const parsed = JSON.parse(output);
   const windows = (Array.isArray(parsed) ? parsed : [parsed]).filter((x: any) =>
-    /java|minecraft/i.test(String(x.processName))
+    /java|minecraft/i.test(String(x.processName)) ||
+    (/windowsstore/i.test(String(x.processName)) && /minecraft/i.test(String(x.title)))
   );
-  writeLog("info", `Обнаружено окон Minecraft: ${windows.length}`);
+  if (logResult) writeLog("info", `Обнаружено окон Minecraft: ${windows.length}`);
   return windows;
 }
 
 async function performActions(): Promise<ActionAttempt> {
   if (!activeConfig || !runtime.running || runtime.paused) return "inactive";
+  const actionGeneration = runtimeGeneration;
   const targetPid = Number(activeConfig.target.pid);
   let actions: ActionName[];
   try {
     actions = [...new Set<ActionName>([...activeConfig.actions, ...getEnabledPluginActions()])];
   } catch (error) {
     runtime.message = "Не удалось загрузить список плагинов";
+    recordSessionError();
     if (Date.now() - lastActionErrorAt > 30000) {
       writeLog("error", `Не удалось получить действия плагинов: ${getErrorMessage(error)}`);
       lastActionErrorAt = Date.now();
@@ -339,6 +649,7 @@ async function performActions(): Promise<ActionAttempt> {
   }
   if (!Number.isInteger(targetPid) || targetPid <= 0 || !actions.length) {
     runtime.message = "Не удалось определить окно Minecraft";
+    recordSessionError();
     writeLog("error", "Действие отменено: неверный PID окна или пустой список действий");
     publishStatus();
     return "error";
@@ -407,19 +718,26 @@ async function performActions(): Promise<ActionAttempt> {
     }
 '@
     $targetProcess = Get-Process -Id ${targetPid} -ErrorAction SilentlyContinue
-    if (!$targetProcess -or $targetProcess.ProcessName -notmatch 'java|Minecraft') { exit 4 }
+    if (!$targetProcess -or $targetProcess.ProcessName -notmatch 'java|Minecraft|WindowsStore') { exit 4 }
     ${actionLines.join("; ")}
   `;
   let result: ActionAttempt;
   try {
     await runPowerShell(script);
+    if (actionGeneration !== runtimeGeneration || !runtime.running || runtime.paused) return "inactive";
     runtime.lastActionAt = Date.now();
     runtime.message = "Действие выполнено";
     lastFocusWarningAt = 0;
     lastActionErrorAt = 0;
+    updateSessionStats(current => {
+      const actionCounts = { ...current.actionCounts };
+      for (const action of actions) actionCounts[action] += 1;
+      return { ...current, cycles: current.cycles + 1, actionCounts };
+    });
     writeLog("info", `Выполнены действия: ${actions.join(", ")}`);
     result = "performed";
   } catch (error: any) {
+    if (actionGeneration !== runtimeGeneration || !runtime.running || runtime.paused) return "inactive";
     if (error?.code === 3) {
       runtime.message = "Ожидаем фокус Minecraft — переключитесь в игру";
       if (Date.now() - lastFocusWarningAt > 30000) {
@@ -431,6 +749,7 @@ async function performActions(): Promise<ActionAttempt> {
       runtime.message = error?.code === 4
         ? "Окно Minecraft больше недоступно — выберите его заново"
         : "Не удалось выполнить действие";
+      recordSessionError();
       if (Date.now() - lastActionErrorAt > 30000) {
         writeLog("error", `Не удалось выполнить действия: ${getErrorMessage(error)}`);
         lastActionErrorAt = Date.now();
@@ -445,48 +764,99 @@ async function performActions(): Promise<ActionAttempt> {
 function stopRuntime() {
   if (timer) clearTimeout(timer);
   timer = null;
+  runtimeGeneration += 1;
   if (runtime.running) writeLog("info", "Автоматические действия остановлены");
+  archiveActiveSession();
   runtime = {
     ...runtime,
     running: false,
     paused: false,
     message: "Остановлено",
-    nextActionAt: null
+    nextActionAt: null,
+    sessionStats: null
   };
   closeOverlayWindow();
   publishStatus();
+  updateTrayMenu();
 }
 
-function beginRuntimeLoop() {
-  if (!activeConfig || !runtime.running || runtime.paused) return;
+function queueRuntimeCycle(delayMs: number, generation: number) {
   if (timer) clearTimeout(timer);
-
-  const runCycle = async () => {
+  if (!runtime.running || runtime.paused || cycleInFlight || generation !== runtimeGeneration) return;
+  runtime.nextActionAt = Date.now() + delayMs;
+  runtime.intervalMs = delayMs;
+  timer = setTimeout(() => {
     timer = null;
-    if (!activeConfig || !runtime.running || runtime.paused) return;
-    let attempt: ActionAttempt;
-    try {
-      attempt = await performActions();
-    } catch (error) {
-      runtime.message = "Не удалось выполнить действие";
-      if (Date.now() - lastActionErrorAt > 30000) {
-        writeLog("error", `Ошибка цикла действий: ${getErrorMessage(error)}`);
-        lastActionErrorAt = Date.now();
-      }
-      publishStatus();
-      attempt = "error";
-    }
-    if (!runtime.running || runtime.paused) return;
-    const delay = attempt === "performed"
-      ? Math.max(5000, Number(activeConfig.intervalMs) || 300000)
-      : attempt === "unfocused" ? 2000 : 5000;
-    runtime.nextActionAt = Date.now() + delay;
-    runtime.intervalMs = delay;
-    timer = setTimeout(() => { void runCycle(); }, delay);
-    publishStatus();
-  };
+    void runRuntimeCycle(generation);
+  }, delayMs);
+  publishStatus();
+}
 
-  timer = setTimeout(() => { void runCycle(); }, 0);
+async function runRuntimeCycle(generation: number) {
+  if (!activeConfig || !runtime.running || runtime.paused || cycleInFlight ||
+    generation !== runtimeGeneration) return;
+  cycleInFlight = true;
+  let attempt: ActionAttempt = "error";
+  try {
+    attempt = await performActions();
+  } catch (error) {
+    runtime.message = "Не удалось выполнить действие";
+    recordSessionError();
+    if (Date.now() - lastActionErrorAt > 30000) {
+      writeLog("error", `Ошибка цикла действий: ${getErrorMessage(error)}`);
+      lastActionErrorAt = Date.now();
+    }
+    publishStatus();
+  } finally {
+    cycleInFlight = false;
+  }
+  if (generation !== runtimeGeneration || !runtime.running || runtime.paused || !activeConfig) return;
+  const delay = attempt === "performed"
+    ? chooseIntervalMs(activeConfig.interval)
+    : attempt === "unfocused" ? 2000 : 5000;
+  queueRuntimeCycle(delay, generation);
+}
+
+function startRuntime(config: StartConfig): { ok: boolean; message: string } {
+  if (runtime.running) return { ok: false, message: "Anti-AFK уже запущен" };
+  if (cycleInFlight) return { ok: false, message: "Дождитесь завершения текущего действия" };
+  if (!Number.isInteger(config.target.pid) || config.target.pid <= 0 ||
+    !config.actions.length || !config.actions.every(action => allowedActions.has(action))) {
+    return { ok: false, message: "Обновите список окон Minecraft и выберите хотя бы одно действие" };
+  }
+  try {
+    config = { ...config, interval: normalizeInterval(config.interval) };
+  } catch (error) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+  activeConfig = config;
+  runtimeGeneration += 1;
+  const sessionStats: SessionStats = {
+    id: randomUUID(),
+    profileName: config.profileName,
+    startedAt: Date.now(),
+    endedAt: null,
+    cycles: 0,
+    actionCounts: { camera: 0, jump: 0, walk: 0 },
+    errors: 0
+  };
+  runtime = {
+    running: true,
+    paused: false,
+    message: "Запущено — ожидаем фокус Minecraft",
+    lastActionAt: null,
+    nextActionAt: Date.now(),
+    intervalMs: config.interval.mode === "fixed" ? config.interval.intervalMs : config.interval.minMs,
+    profileName: config.profileName,
+    sessionStats
+  };
+  writeLog("info", `Автоматические действия запущены для окна «${config.target.title}»`);
+  showOverlayWindow();
+  scheduleWindowScan();
+  queueRuntimeCycle(0, runtimeGeneration);
+  publishStatus();
+  updateTrayMenu();
+  return { ok: true, message: "Anti-AFK запущен" };
 }
 
 function togglePause() {
@@ -499,37 +869,50 @@ function togglePause() {
     if (timer) clearTimeout(timer);
     timer = null;
   } else {
-    beginRuntimeLoop();
+    queueRuntimeCycle(0, runtimeGeneration);
   }
   publishStatus();
+  updateTrayMenu();
   return runtime;
 }
 
 function registerHotkeys() {
   globalShortcut.unregisterAll();
-  const startRegistered = globalShortcut.register("F6", () => {
+  const hotkeys = appSettings.hotkeys ?? { start: "F6", stop: "F7", pause: "F8" };
+  const normalizeHotkey = (value: unknown, fallback: string) =>
+    typeof value === "string" && /^[A-Za-z0-9+]+(?:[A-Za-z0-9])?$/.test(value.trim()) && value.trim().length <= 40
+      ? value.trim()
+      : fallback;
+  const startKey = normalizeHotkey(hotkeys.start, "F6");
+  const stopKey = normalizeHotkey(hotkeys.stop, "F7");
+  const pauseKey = normalizeHotkey(hotkeys.pause, "F8");
+  const startRegistered = globalShortcut.register(startKey, () => {
     if (activeConfig && !runtime.running) {
-      runtime.running = true;
-      runtime.paused = false;
-      runtime.message = "Запущено — ожидаем фокус Minecraft";
-      writeLog("info", "Запуск по горячей клавише F6");
-      beginRuntimeLoop();
-      publishStatus();
+      writeLog("info", `Запуск по горячей клавише ${startKey}`);
+      startRuntime(activeConfig);
     }
   });
-  const stopRegistered = globalShortcut.register("F7", stopRuntime);
-  const pauseRegistered = globalShortcut.register("F8", () => {
+  const stopRegistered = globalShortcut.register(stopKey, stopRuntime);
+  const pauseRegistered = globalShortcut.register(pauseKey, () => {
     togglePause();
   });
-  if (!startRegistered) writeLog("warning", "Не удалось зарегистрировать горячую клавишу F6");
-  if (!stopRegistered) writeLog("warning", "Не удалось зарегистрировать горячую клавишу F7");
-  if (!pauseRegistered) writeLog("warning", "Не удалось зарегистрировать горячую клавишу F8");
+  if (!startRegistered) writeLog("warning", `Не удалось зарегистрировать горячую клавишу ${startKey}`);
+  if (!stopRegistered) writeLog("warning", `Не удалось зарегистрировать горячую клавишу ${stopKey}`);
+  if (!pauseRegistered) writeLog("warning", `Не удалось зарегистрировать горячую клавишу ${pauseKey}`);
 }
 
 app.whenReady().then(async () => {
   settingsPath = path.join(app.getPath("userData"), "settings.json");
+  profilesPath = path.join(app.getPath("userData"), "profiles.json");
+  sessionsPath = path.join(app.getPath("userData"), "sessions.json");
   logPath = path.join(app.getPath("userData"), "logs", "app.log");
   pluginDirectory = path.join(app.getPath("userData"), "plugins");
+  appSettings = loadSettingsFromDisk();
+  loadProfileStore();
+  loadSessionHistory();
+  if (process.platform === "win32") {
+    app.setLoginItemSettings({ openAtLogin: appSettings.launchAtStartup === true });
+  }
   writeLog("info", `Anti-AFK ${app.getVersion()} запущен`);
 
   autoUpdater.autoDownload = false;
@@ -620,38 +1003,129 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle("updates:install", () => autoUpdater.quitAndInstall());
 
+  ipcMain.handle("profiles:list", () => activeProfileStore);
+  ipcMain.handle("profiles:select", (_event, profileId: string) => {
+    if (!activeProfileStore.profiles.some(profile => profile.id === profileId)) {
+      throw new Error("Профиль не найден");
+    }
+    return replaceProfileStore({ ...activeProfileStore, activeProfileId: profileId });
+  });
+  ipcMain.handle("profiles:save", (_event, value: unknown) => {
+    const profile = validateProfile(value);
+    if (!activeProfileStore.profiles.some(item => item.id === profile.id)) {
+      throw new Error("Профиль не найден");
+    }
+    if (activeProfileStore.profiles.some(item =>
+      item.id !== profile.id && item.name.toLocaleLowerCase() === profile.name.toLocaleLowerCase())) {
+      throw new Error("Профиль с таким именем уже существует");
+    }
+    return replaceProfileStore({
+      ...activeProfileStore,
+      profiles: activeProfileStore.profiles.map(item => item.id === profile.id ? profile : item)
+    });
+  });
+  ipcMain.handle("profiles:rename", (_event, profileId: string, name: string) => {
+    const trimmedName = typeof name === "string" ? name.trim() : "";
+    if (!trimmedName || trimmedName.length > 40 ||
+      activeProfileStore.profiles.some(profile =>
+        profile.id !== profileId && profile.name.toLocaleLowerCase() === trimmedName.toLocaleLowerCase())) {
+      throw new Error("Введите уникальное имя профиля длиной до 40 символов");
+    }
+    const profile = activeProfileStore.profiles.find(item => item.id === profileId);
+    if (!profile) throw new Error("Профиль не найден");
+    return replaceProfileStore({
+      ...activeProfileStore,
+      profiles: activeProfileStore.profiles.map(item =>
+        item.id === profileId ? { ...item, name: trimmedName } : item)
+    });
+  });
+  ipcMain.handle("profiles:create", (_event, name: string) => {
+    const trimmedName = typeof name === "string" ? name.trim() : "";
+    if (!trimmedName || trimmedName.length > 40 ||
+      activeProfileStore.profiles.some(profile => profile.name.toLocaleLowerCase() === trimmedName.toLocaleLowerCase())) {
+      throw new Error("Введите уникальное имя профиля длиной до 40 символов");
+    }
+    const source = activeProfile() ?? migrateLegacyProfile(null);
+    const profile = validateProfile({ ...source, id: randomUUID(), name: trimmedName });
+    return replaceProfileStore({
+      profiles: [...activeProfileStore.profiles, profile],
+      activeProfileId: profile.id
+    });
+  });
+  ipcMain.handle("profiles:copy", (_event, profileId: string) => {
+    const source = activeProfileStore.profiles.find(profile => profile.id === profileId);
+    if (!source) throw new Error("Профиль не найден");
+    const suffixes: Record<string, string> = {
+      ru: "(копия)", en: "(copy)", es: "(copia)", pt: "(cópia)",
+      ko: "(복사)", ja: "(コピー)", zh: "(副本)", pl: "(kopia)"
+    };
+    const copySuffix = ` ${suffixes[appSettings.language ?? "ru"] ?? suffixes.ru}`;
+    const baseName = `${source.name.slice(0, 40 - copySuffix.length)}${copySuffix}`;
+    let name = baseName;
+    let numberSuffix = 2;
+    while (activeProfileStore.profiles.some(profile => profile.name.toLocaleLowerCase() === name.toLocaleLowerCase())) {
+      name = `${source.name.slice(0, 30)} (${numberSuffix})`;
+      numberSuffix += 1;
+    }
+    const profile = validateProfile({ ...source, id: randomUUID(), name });
+    return replaceProfileStore({
+      profiles: [...activeProfileStore.profiles, profile],
+      activeProfileId: profile.id
+    });
+  });
+  ipcMain.handle("profiles:delete", (_event, profileId: string) => {
+    if (activeProfileStore.profiles.length <= 1) throw new Error("Нельзя удалить последний профиль");
+    if (!activeProfileStore.profiles.some(profile => profile.id === profileId)) {
+      throw new Error("Профиль не найден");
+    }
+    const profiles = activeProfileStore.profiles.filter(profile => profile.id !== profileId);
+    return replaceProfileStore({
+      profiles,
+      activeProfileId: activeProfileStore.activeProfileId === profileId
+        ? profiles[0].id
+        : activeProfileStore.activeProfileId
+    });
+  });
+  ipcMain.handle("stats:list", () => sessionHistory);
+
   ipcMain.handle("minecraft:detect", async () => {
     try {
-      return await detectMinecraftWindows();
+      knownMinecraftWindows = await detectMinecraftWindows();
+      refreshInactiveConfig();
+      return knownMinecraftWindows;
     } catch (error) {
       writeLog("error", `Не удалось найти окна Minecraft: ${getErrorMessage(error)}`);
       throw error;
     }
   });
   ipcMain.handle("afk:start", async (_event, config) => {
-    const targetPid = Number(config?.target?.pid);
-    if (!Number.isInteger(targetPid) || targetPid <= 0 || !Array.isArray(config.actions) ||
-      !config.actions.length || !config.actions.every((action: unknown) =>
+    const target = config?.target as MinecraftWindow | undefined;
+    const targetPid = Number(target?.pid);
+    const profile = activeProfileStore.profiles.find(item => item.id === config?.profileId);
+    let interval: IntervalConfig;
+    try {
+      interval = normalizeInterval(config?.interval);
+    } catch (error) {
+      writeLog("warning", `Запуск отменён: ${getErrorMessage(error)}`);
+      return { ok: false, message: getErrorMessage(error) };
+    }
+    if (!Number.isInteger(targetPid) || targetPid <= 0 || !target ||
+      typeof target.title !== "string" || typeof target.processName !== "string" ||
+      !profile || typeof config.profileName !== "string" ||
+      !Array.isArray(config.actions) || !config.actions.length ||
+      !config.actions.every((action: unknown) =>
         typeof action === "string" && allowedActions.has(action as ActionName))) {
       writeLog("warning", "Запуск отменён: не выбрано окно Minecraft или действие");
       return { ok: false, message: "Обновите список окон Minecraft, выберите игру и хотя бы одно действие" };
     }
-    if (timer) clearTimeout(timer);
-    const intervalMs = Math.max(5000, Math.min(2147480000, Number(config.intervalMs) || 300000));
-    activeConfig = { ...config, intervalMs };
-    runtime = {
-      running: true,
-      paused: false,
-      message: "Запущено — ожидаем фокус Minecraft",
-      lastActionAt: null,
-      nextActionAt: Date.now(),
-      intervalMs
-    };
-    writeLog("info", `Автоматические действия запущены для окна «${config.target.title}»`);
-    showOverlayWindow();
-    beginRuntimeLoop();
-    publishStatus();
-    return { ok: true, message: "Anti-AFK запущен" };
+    if (runtime.running) return { ok: false, message: "Anti-AFK уже запущен" };
+    return startRuntime({
+      target,
+      profileId: profile.id,
+      profileName: profile.name,
+      actions: [...new Set(config.actions as ActionName[])],
+      interval
+    });
   });
   ipcMain.handle("afk:stop", stopRuntime);
   ipcMain.handle("afk:pause", togglePause);
@@ -662,7 +1136,20 @@ app.whenReady().then(async () => {
   ipcMain.handle("afk:status", () => runtime);
   ipcMain.handle("settings:save", (_event, value) => {
     try {
-      fs.writeFileSync(settingsPath, JSON.stringify(value, null, 2), "utf8");
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        throw new Error("Настройки имеют неверный формат");
+      }
+      const nextSettings = value as AppSettings;
+      writeJsonAtomically(settingsPath, nextSettings);
+      appSettings = nextSettings;
+      refreshInactiveConfig();
+      if (process.platform === "win32") {
+        app.setLoginItemSettings({ openAtLogin: appSettings.launchAtStartup === true });
+      }
+      registerHotkeys();
+      scheduleWindowScan();
+      updateTrayMenu();
+      publishOverlaySettings();
       writeLog("info", "Настройки сохранены");
     } catch (error) {
       writeLog("error", `Не удалось сохранить настройки: ${getErrorMessage(error)}`);
@@ -670,13 +1157,7 @@ app.whenReady().then(async () => {
     }
   });
   ipcMain.handle("settings:load", () => {
-    try {
-      return JSON.parse(fs.readFileSync(settingsPath, "utf8"));
-    } catch (error) {
-      if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return null;
-      writeLog("error", `Не удалось загрузить настройки: ${getErrorMessage(error)}`);
-      throw error;
-    }
+    return appSettings;
   });
   ipcMain.handle("app:open-repository", async () => {
     try {
@@ -709,14 +1190,30 @@ app.whenReady().then(async () => {
     if (timeout) clearTimeout(timeout);
   }
 
+  if (app.isPackaged) {
+    siosUpdateTimer = setInterval(() => {
+      void autoUpdater.checkForUpdates().catch(error => {
+        publishUpdate("error", `Sios не смог проверить обновления: ${getErrorMessage(error)}`);
+      });
+    }, 30 * 60 * 1000);
+  }
+
   createWindow();
+  createTray();
+  scheduleWindowScan();
   registerHotkeys();
 });
 
 app.on("will-quit", () => {
-  if (timer) clearInterval(timer);
+  isQuitting = true;
+  stopRuntime();
+  if (timer) clearTimeout(timer);
+  if (siosUpdateTimer) clearInterval(siosUpdateTimer);
+  if (windowScanTimer) clearInterval(windowScanTimer);
   globalShortcut.unregisterAll();
+  tray?.destroy();
+  tray = null;
 });
 app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") app.quit();
+  if (process.platform !== "darwin" && (appSettings.minimizeToTray !== true || isQuitting)) app.quit();
 });

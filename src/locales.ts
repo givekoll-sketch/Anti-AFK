@@ -1,5 +1,15 @@
-export type Language = "ru" | "en" | "es" | "pt" | "ko" | "ja" | "zh" | "pl";
-export type LocaleKey = keyof typeof ru;
+export type Language = "ru" | "en" | "es" | "pt" | "ko" | "ja" | "zh" | "pl" | "fr" | "de" | "tr" | "uk" | "it" | "nl";
+type ExtraLocaleKey =
+  | "profiles" | "profileSubtitle" | "createProfile" | "renameProfile" | "copyProfile" | "deleteProfile"
+  | "profileNamePrompt" | "deleteProfileConfirm" | "profileLoadFailed"
+  | "intervalFixed" | "intervalRandom" | "randomMin" | "randomMax" | "randomIntervalHint" | "randomBoundsInvalid"
+  | "statistics" | "statisticsSubtitle" | "sessionCurrent" | "sessionDuration" | "cyclesCompleted"
+  | "cameraCount" | "jumpCount" | "walkCount" | "errorsCount" | "noSessions" | "localStatsNote" | "sessionsLoadFailed"
+  | "traySettings" | "traySettingsSubtitle" | "minimizeToTray" | "launchAtStartup"
+  | "overlaySettings" | "overlaySettingsSubtitle" | "overlayOpacity" | "overlaySize"
+  | "overlayCompact" | "overlayNormal" | "overlayLarge"
+  | "addons" | "addonsSubtitle" | "showActivityLog";
+export type LocaleKey = keyof typeof ru | ExtraLocaleKey;
 
 const ru = {
   menu: "МЕНЮ", brandSubtitle: "Утилита Minecraft", home: "Главная", hotkeys: "Горячие клавиши",
@@ -524,7 +534,7 @@ const pl: Record<LocaleKey, string> = {
   languageChinese: "Chiński", languagePolish: "Polski"
 };
 
-export const localeText: Record<Language, Record<LocaleKey, string>> = {
+export const localeText: Record<Language, Record<keyof typeof ru, string>> = {
   ru,
   en,
   es,
@@ -532,11 +542,176 @@ export const localeText: Record<Language, Record<LocaleKey, string>> = {
   ko,
   ja,
   zh,
-  pl
+  pl,
+  fr: en,
+  de: en,
+  tr: en,
+  uk: en,
+  it: en,
+  nl: en
+};
+
+const extraLocaleText: Partial<Record<Language, Record<ExtraLocaleKey, string>>> = {
+  ru: {
+    profiles: "Профили", profileSubtitle: "Сохраняйте действия и интервалы для быстрого переключения.",
+    createProfile: "Создать", renameProfile: "Переименовать", copyProfile: "Копировать", deleteProfile: "Удалить",
+    profileNamePrompt: "Введите имя профиля (до 40 символов)", deleteProfileConfirm: "Удалить выбранный профиль?",
+    profileLoadFailed: "Не удалось загрузить профиль", intervalFixed: "Фиксированный", intervalRandom: "Случайный",
+    randomMin: "Минимум", randomMax: "Максимум", randomIntervalHint: "Интервал случайно выбирается в заданных границах.",
+    randomBoundsInvalid: "Проверьте интервал: минимум 5 секунд, а минимальное значение не больше максимального.",
+    statistics: "Статистика", statisticsSubtitle: "Текущая и предыдущие сессии Anti-AFK.",
+    sessionCurrent: "Текущая сессия", sessionDuration: "Длительность", cyclesCompleted: "Циклы",
+    cameraCount: "Камера", jumpCount: "Прыжки", walkCount: "Ходьба", errorsCount: "Ошибки",
+    noSessions: "Сохранённых сессий пока нет", localStatsNote: "История сессий хранится локально; последние 100 сессий.",
+    sessionsLoadFailed: "Не удалось загрузить статистику",
+    traySettings: "Системный трей", traySettingsSubtitle: "Управление приложением из области уведомлений Windows.",
+    minimizeToTray: "Сворачивать в трей при закрытии окна", launchAtStartup: "Запускать вместе с Windows",
+    addons: "Дополнения", addonsSubtitle: "Выберите дополнительные разделы бокового меню.",
+    showActivityLog: "Показывать лог действий",
+    overlaySettings: "Таймер-оверлей", overlaySettingsSubtitle: "Настройте отображение таймера поверх игры.",
+    overlayOpacity: "Прозрачность", overlaySize: "Размер", overlayCompact: "Компактный",
+    overlayNormal: "Обычный", overlayLarge: "Большой"
+  },
+  en: {
+    profiles: "Profiles", profileSubtitle: "Save actions and intervals for quick switching.",
+    createProfile: "Create", renameProfile: "Rename", copyProfile: "Copy", deleteProfile: "Delete",
+    profileNamePrompt: "Enter a profile name (up to 40 characters)", deleteProfileConfirm: "Delete the selected profile?",
+    profileLoadFailed: "Could not load the profile", intervalFixed: "Fixed", intervalRandom: "Random",
+    randomMin: "Minimum", randomMax: "Maximum", randomIntervalHint: "The interval is randomly chosen within these bounds.",
+    randomBoundsInvalid: "Check the interval: minimum is 5 seconds and minimum must not exceed maximum.",
+    statistics: "Statistics", statisticsSubtitle: "Current and previous Anti-AFK sessions.",
+    sessionCurrent: "Current session", sessionDuration: "Duration", cyclesCompleted: "Cycles",
+    cameraCount: "Camera", jumpCount: "Jumps", walkCount: "Walks", errorsCount: "Errors",
+    noSessions: "No saved sessions yet", localStatsNote: "Session history is stored locally; the latest 100 sessions.",
+    sessionsLoadFailed: "Could not load session statistics",
+    traySettings: "System tray", traySettingsSubtitle: "Control the app from the Windows notification area.",
+    minimizeToTray: "Minimize to tray when closing the window", launchAtStartup: "Launch with Windows",
+    addons: "Add-ons", addonsSubtitle: "Choose extra sections to show in the sidebar.",
+    showActivityLog: "Show activity log",
+    overlaySettings: "Timer overlay", overlaySettingsSubtitle: "Customize the timer displayed over the game.",
+    overlayOpacity: "Opacity", overlaySize: "Size", overlayCompact: "Compact", overlayNormal: "Normal", overlayLarge: "Large"
+  },
+  es: {
+    profiles: "Perfiles", profileSubtitle: "Guarda acciones e intervalos para cambiar rápidamente.",
+    createProfile: "Crear", renameProfile: "Renombrar", copyProfile: "Copiar", deleteProfile: "Eliminar",
+    profileNamePrompt: "Introduce el nombre del perfil (hasta 40 caracteres)", deleteProfileConfirm: "¿Eliminar el perfil seleccionado?",
+    profileLoadFailed: "No se pudo cargar el perfil", intervalFixed: "Fijo", intervalRandom: "Aleatorio",
+    randomMin: "Mínimo", randomMax: "Máximo", randomIntervalHint: "El intervalo se elige al azar dentro de estos límites.",
+    randomBoundsInvalid: "Comprueba el intervalo: mínimo 5 segundos y el mínimo no puede superar el máximo.",
+    statistics: "Estadísticas", statisticsSubtitle: "Sesión actual y sesiones anteriores de Anti-AFK.",
+    sessionCurrent: "Sesión actual", sessionDuration: "Duración", cyclesCompleted: "Ciclos",
+    cameraCount: "Cámara", jumpCount: "Saltos", walkCount: "Caminatas", errorsCount: "Errores",
+    noSessions: "Aún no hay sesiones guardadas", localStatsNote: "El historial se guarda localmente; últimas 100 sesiones.",
+    sessionsLoadFailed: "No se pudieron cargar las estadísticas",
+    traySettings: "Bandeja del sistema", traySettingsSubtitle: "Controla la aplicación desde el área de notificación de Windows.",
+    minimizeToTray: "Minimizar a la bandeja al cerrar la ventana", launchAtStartup: "Iniciar con Windows",
+    addons: "Complementos", addonsSubtitle: "Elige secciones adicionales para el menú lateral.",
+    showActivityLog: "Mostrar registro de actividad",
+    overlaySettings: "Temporizador superpuesto", overlaySettingsSubtitle: "Personaliza el temporizador sobre el juego.",
+    overlayOpacity: "Opacidad", overlaySize: "Tamaño", overlayCompact: "Compacto", overlayNormal: "Normal", overlayLarge: "Grande"
+  },
+  pt: {
+    profiles: "Perfis", profileSubtitle: "Salve ações e intervalos para alternar rapidamente.",
+    createProfile: "Criar", renameProfile: "Renomear", copyProfile: "Copiar", deleteProfile: "Excluir",
+    profileNamePrompt: "Digite o nome do perfil (até 40 caracteres)", deleteProfileConfirm: "Excluir o perfil selecionado?",
+    profileLoadFailed: "Não foi possível carregar o perfil", intervalFixed: "Fixo", intervalRandom: "Aleatório",
+    randomMin: "Mínimo", randomMax: "Máximo", randomIntervalHint: "O intervalo é escolhido aleatoriamente dentro desses limites.",
+    randomBoundsInvalid: "Verifique o intervalo: mínimo de 5 segundos e o mínimo não pode superar o máximo.",
+    statistics: "Estatísticas", statisticsSubtitle: "Sessão atual e sessões anteriores do Anti-AFK.",
+    sessionCurrent: "Sessão atual", sessionDuration: "Duração", cyclesCompleted: "Ciclos",
+    cameraCount: "Câmera", jumpCount: "Saltos", walkCount: "Caminhadas", errorsCount: "Erros",
+    noSessions: "Ainda não há sessões salvas", localStatsNote: "O histórico é local; últimas 100 sessões.",
+    sessionsLoadFailed: "Não foi possível carregar as estatísticas",
+    traySettings: "Bandeja do sistema", traySettingsSubtitle: "Controle o app pela área de notificação do Windows.",
+    minimizeToTray: "Minimizar para a bandeja ao fechar a janela", launchAtStartup: "Iniciar com o Windows",
+    addons: "Complementos", addonsSubtitle: "Escolha seções adicionais para o menu lateral.",
+    showActivityLog: "Mostrar registro de atividade",
+    overlaySettings: "Temporizador sobreposto", overlaySettingsSubtitle: "Personalize o timer exibido sobre o jogo.",
+    overlayOpacity: "Opacidade", overlaySize: "Tamanho", overlayCompact: "Compacto", overlayNormal: "Normal", overlayLarge: "Grande"
+  },
+  ko: {
+    profiles: "프로필", profileSubtitle: "빠르게 전환할 수 있도록 동작과 간격을 저장합니다.",
+    createProfile: "만들기", renameProfile: "이름 변경", copyProfile: "복사", deleteProfile: "삭제",
+    profileNamePrompt: "프로필 이름을 입력하세요(최대 40자)", deleteProfileConfirm: "선택한 프로필을 삭제할까요?",
+    profileLoadFailed: "프로필을 불러오지 못했습니다", intervalFixed: "고정", intervalRandom: "무작위",
+    randomMin: "최소", randomMax: "최대", randomIntervalHint: "설정한 범위에서 간격을 무작위로 선택합니다.",
+    randomBoundsInvalid: "간격을 확인하세요. 최소 5초이며 최소값은 최대값보다 클 수 없습니다.",
+    statistics: "통계", statisticsSubtitle: "현재 및 이전 Anti-AFK 세션입니다.",
+    sessionCurrent: "현재 세션", sessionDuration: "시간", cyclesCompleted: "주기",
+    cameraCount: "카메라", jumpCount: "점프", walkCount: "걷기", errorsCount: "오류",
+    noSessions: "저장된 세션이 없습니다", localStatsNote: "세션 기록은 로컬에 저장되며 최근 100개를 보관합니다.",
+    sessionsLoadFailed: "세션 통계를 불러오지 못했습니다",
+    traySettings: "시스템 트레이", traySettingsSubtitle: "Windows 알림 영역에서 앱을 제어합니다.",
+    minimizeToTray: "창을 닫을 때 트레이로 최소화", launchAtStartup: "Windows 시작 시 실행",
+    addons: "추가 기능", addonsSubtitle: "사이드바에 표시할 추가 섹션을 선택합니다.",
+    showActivityLog: "활동 로그 표시",
+    overlaySettings: "타이머 오버레이", overlaySettingsSubtitle: "게임 위 타이머 표시를 설정합니다.",
+    overlayOpacity: "투명도", overlaySize: "크기", overlayCompact: "작게", overlayNormal: "보통", overlayLarge: "크게"
+  },
+  ja: {
+    profiles: "プロファイル", profileSubtitle: "アクションと間隔を保存してすばやく切り替えます。",
+    createProfile: "作成", renameProfile: "名前を変更", copyProfile: "コピー", deleteProfile: "削除",
+    profileNamePrompt: "プロファイル名を入力（40文字以内）", deleteProfileConfirm: "選択したプロファイルを削除しますか？",
+    profileLoadFailed: "プロファイルを読み込めませんでした", intervalFixed: "固定", intervalRandom: "ランダム",
+    randomMin: "最小", randomMax: "最大", randomIntervalHint: "指定した範囲内で間隔をランダムに選びます。",
+    randomBoundsInvalid: "間隔を確認してください。最小は5秒で、最小値は最大値以下にしてください。",
+    statistics: "統計", statisticsSubtitle: "現在および過去のAnti-AFKセッション。",
+    sessionCurrent: "現在のセッション", sessionDuration: "時間", cyclesCompleted: "サイクル",
+    cameraCount: "カメラ", jumpCount: "ジャンプ", walkCount: "歩行", errorsCount: "エラー",
+    noSessions: "保存済みセッションはありません", localStatsNote: "履歴は端末内に保存され、最新100件を保持します。",
+    sessionsLoadFailed: "セッション統計を読み込めませんでした",
+    traySettings: "システムトレイ", traySettingsSubtitle: "Windows通知領域からアプリを操作します。",
+    minimizeToTray: "ウィンドウを閉じたときトレイに最小化", launchAtStartup: "Windows起動時に起動",
+    addons: "追加機能", addonsSubtitle: "サイドメニューに表示する追加項目を選択します。",
+    showActivityLog: "操作ログを表示",
+    overlaySettings: "タイマーオーバーレイ", overlaySettingsSubtitle: "ゲーム上のタイマー表示を設定します。",
+    overlayOpacity: "不透明度", overlaySize: "サイズ", overlayCompact: "小", overlayNormal: "標準", overlayLarge: "大"
+  },
+  zh: {
+    profiles: "配置", profileSubtitle: "保存动作和间隔，方便快速切换。",
+    createProfile: "创建", renameProfile: "重命名", copyProfile: "复制", deleteProfile: "删除",
+    profileNamePrompt: "输入配置名称（最多 40 个字符）", deleteProfileConfirm: "要删除所选配置吗？",
+    profileLoadFailed: "无法加载配置", intervalFixed: "固定", intervalRandom: "随机",
+    randomMin: "最小值", randomMax: "最大值", randomIntervalHint: "间隔将在设定范围内随机选择。",
+    randomBoundsInvalid: "请检查间隔：最少 5 秒，且最小值不能大于最大值。",
+    statistics: "统计", statisticsSubtitle: "当前和以前的 Anti-AFK 会话。",
+    sessionCurrent: "当前会话", sessionDuration: "时长", cyclesCompleted: "循环",
+    cameraCount: "镜头", jumpCount: "跳跃", walkCount: "行走", errorsCount: "错误",
+    noSessions: "暂无已保存的会话", localStatsNote: "会话记录保存在本地，最多保留最近 100 条。",
+    sessionsLoadFailed: "无法加载会话统计",
+    traySettings: "系统托盘", traySettingsSubtitle: "从 Windows 通知区域控制应用。",
+    minimizeToTray: "关闭窗口时最小化到托盘", launchAtStartup: "随 Windows 启动",
+    addons: "附加功能", addonsSubtitle: "选择要在侧边栏显示的附加页面。",
+    showActivityLog: "显示操作日志",
+    overlaySettings: "计时器悬浮窗", overlaySettingsSubtitle: "自定义游戏上方的计时器显示。",
+    overlayOpacity: "透明度", overlaySize: "大小", overlayCompact: "紧凑", overlayNormal: "普通", overlayLarge: "大"
+  },
+  pl: {
+    profiles: "Profile", profileSubtitle: "Zapisuj działania i odstępy, aby szybko je przełączać.",
+    createProfile: "Utwórz", renameProfile: "Zmień nazwę", copyProfile: "Kopiuj", deleteProfile: "Usuń",
+    profileNamePrompt: "Wpisz nazwę profilu (maks. 40 znaków)", deleteProfileConfirm: "Usunąć wybrany profil?",
+    profileLoadFailed: "Nie udało się wczytać profilu", intervalFixed: "Stały", intervalRandom: "Losowy",
+    randomMin: "Minimum", randomMax: "Maksimum", randomIntervalHint: "Odstęp jest losowany w podanym zakresie.",
+    randomBoundsInvalid: "Sprawdź odstęp: minimum 5 sekund, a minimum nie może być większe od maksimum.",
+    statistics: "Statystyki", statisticsSubtitle: "Bieżąca i poprzednie sesje Anti-AFK.",
+    sessionCurrent: "Bieżąca sesja", sessionDuration: "Czas trwania", cyclesCompleted: "Cykle",
+    cameraCount: "Kamera", jumpCount: "Skoki", walkCount: "Chodzenie", errorsCount: "Błędy",
+    noSessions: "Brak zapisanych sesji", localStatsNote: "Historia jest lokalna; przechowuje 100 ostatnich sesji.",
+    sessionsLoadFailed: "Nie udało się wczytać statystyk",
+    traySettings: "Zasobnik systemowy", traySettingsSubtitle: "Steruj aplikacją z obszaru powiadomień Windows.",
+    minimizeToTray: "Minimalizuj do zasobnika po zamknięciu okna", launchAtStartup: "Uruchamiaj z systemem Windows",
+    addons: "Dodatki", addonsSubtitle: "Wybierz dodatkowe sekcje wyświetlane w menu bocznym.",
+    showActivityLog: "Pokaż dziennik aktywności",
+    overlaySettings: "Nakładka timera", overlaySettingsSubtitle: "Dostosuj timer wyświetlany nad grą.",
+    overlayOpacity: "Nieprzezroczystość", overlaySize: "Rozmiar", overlayCompact: "Kompaktowy",
+    overlayNormal: "Normalny", overlayLarge: "Duży"
+  }
 };
 
 export function translate(language: Language, key: LocaleKey, values?: Record<string, string | number>) {
-  let text = localeText[language][key];
+  let text = (extraLocaleText[language] as Partial<Record<LocaleKey, string>> | undefined)?.[key] ??
+    (extraLocaleText.en as Partial<Record<LocaleKey, string>>)[key] ??
+    (localeText[language] as Record<LocaleKey, string>)[key];
   if (values) {
     for (const [name, value] of Object.entries(values)) {
       text = text.replace(`{${name}}`, String(value));

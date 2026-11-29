@@ -27,6 +27,105 @@
       "description": "Добавляет короткое движение вперёд в каждый цикл Anti-AFK.",
       "actions": ["walk"],
       "downloadUrl": "https://raw.githubusercontent.com/givekoll-sketch/Anti-AFK/main/plugins/packages/walk-pulse.json"
+    },
+    {
+      "id": "calm-look",
+      "name": "Спокойный обзор",
+      "version": "1.0.0",
+      "author": "Anti-AFK Labs",
+      "description": "Редкие мягкие повороты камеры для менее заметной активности.",
+      "actions": ["camera"],
+      "downloadUrl": "https://raw.githubusercontent.com/givekoll-sketch/Anti-AFK/main/plugins/packages/calm-look.json"
+    },
+    {
+      "id": "double-jump",
+      "name": "Двойной прыжок",
+      "version": "1.0.0",
+      "author": "Anti-AFK Labs",
+      "description": "Добавляет два коротких импульса прыжка в каждом цикле.",
+      "actions": ["jump"],
+      "downloadUrl": "https://raw.githubusercontent.com/givekoll-sketch/Anti-AFK/main/plugins/packages/double-jump.json"
+    },
+    {
+      "id": "short-walk",
+      "name": "Короткий шаг",
+      "version": "1.0.0",
+      "author": "Anti-AFK Labs",
+      "description": "Очень короткое движение вперёд для безопасной имитации активности.",
+      "actions": ["walk"],
+      "downloadUrl": "https://raw.githubusercontent.com/givekoll-sketch/Anti-AFK/main/plugins/packages/short-walk.json"
+    },
+    {
+      "id": "camera-reset",
+      "name": "Возврат камеры",
+      "version": "1.0.0",
+      "author": "Anti-AFK Labs",
+      "description": "Возвращает камеру к нейтральному положению в конце цикла.",
+      "actions": ["camera"],
+      "downloadUrl": "https://raw.githubusercontent.com/givekoll-sketch/Anti-AFK/main/plugins/packages/camera-reset.json"
+    },
+    {
+      "id": "micro-jump",
+      "name": "Микро-прыжок",
+      "version": "1.0.0",
+      "author": "Anti-AFK Labs",
+      "description": "Минимальный прыжок с низкой частотой использования.",
+      "actions": ["jump"],
+      "downloadUrl": "https://raw.githubusercontent.com/givekoll-sketch/Anti-AFK/main/plugins/packages/micro-jump.json"
+    },
+    {
+      "id": "trail-step",
+      "name": "Шаг за шагом",
+      "version": "1.0.0",
+      "author": "Anti-AFK Labs",
+      "description": "Чередует небольшой обзор и движение вперёд.",
+      "actions": ["camera", "walk"],
+      "downloadUrl": "https://raw.githubusercontent.com/givekoll-sketch/Anti-AFK/main/plugins/packages/trail-step.json"
+    },
+    {
+      "id": "pause-walk",
+      "name": "Шаг с паузой",
+      "version": "1.0.0",
+      "author": "Anti-AFK Labs",
+      "description": "Короткая ходьба с дополнительной паузой в конце цикла.",
+      "actions": ["walk"],
+      "downloadUrl": "https://raw.githubusercontent.com/givekoll-sketch/Anti-AFK/main/plugins/packages/pause-walk.json"
+    },
+    {
+      "id": "look-around",
+      "name": "Осмотр по сторонам",
+      "version": "1.0.0",
+      "author": "Anti-AFK Labs",
+      "description": "Небольшой обзор влево и вправо без резких движений.",
+      "actions": ["camera"],
+      "downloadUrl": "https://raw.githubusercontent.com/givekoll-sketch/Anti-AFK/main/plugins/packages/look-around.json"
+    },
+    {
+      "id": "jump-walk",
+      "name": "Прыжок и шаг",
+      "version": "1.0.0",
+      "author": "Anti-AFK Labs",
+      "description": "Комбинирует прыжок и небольшое движение вперёд.",
+      "actions": ["jump", "walk"],
+      "downloadUrl": "https://raw.githubusercontent.com/givekoll-sketch/Anti-AFK/main/plugins/packages/jump-walk.json"
+    },
+    {
+      "id": "soft-focus",
+      "name": "Мягкий фокус",
+      "version": "1.0.0",
+      "author": "Anti-AFK Labs",
+      "description": "Лёгкое изменение обзора с последующим плавным покоем.",
+      "actions": ["camera"],
+      "downloadUrl": "https://raw.githubusercontent.com/givekoll-sketch/Anti-AFK/main/plugins/packages/soft-focus.json"
+    },
+    {
+      "id": "steady-step",
+      "name": "Ровный шаг",
+      "version": "1.0.0",
+      "author": "Anti-AFK Labs",
+      "description": "Предсказуемое движение вперёд для стабильного профиля.",
+      "actions": ["walk"],
+      "downloadUrl": "https://raw.githubusercontent.com/givekoll-sketch/Anti-AFK/main/plugins/packages/steady-step.json"
     }
   ]
 }
