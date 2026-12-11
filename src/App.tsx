@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity, Gamepad2, House, Info, Keyboard, Moon, Sun, Monitor,
-  RefreshCw, Play, Square, Pause, ChevronDown, CheckCircle2, AlertCircle,
+  Activity, House, Info, Keyboard, Moon, Sun, Monitor,
+  RefreshCw, Play, Square, Pause, CheckCircle2, AlertCircle,
   Clock3, RotateCw, Footprints, ArrowUp, Download, Github, ScrollText,
   SlidersHorizontal, Puzzle, Languages, Palette, Sparkles, ExternalLink, Store,
   Trash2, Power, X, Search, Copy, Pencil, Plus, BarChart3
@@ -10,7 +10,7 @@ import logoSmall from "../assets/logo-small.png";
 import logo from "../assets/logo.png";
 import { translate, type Language, type LocaleKey } from "./locales";
 import type { ActionName, IntervalConfig, MinecraftWindow, Profile, ProfileStore, RuntimeStatus, SessionStats } from "../electron/shared";
-import { normalizeInterval } from "../electron/domain";
+import { MAX_MINECRAFT_WINDOWS, normalizeInterval } from "../electron/domain";
 import "./feature-pages.css";
 import "./update-banner.css";
 import "./theme.css";
@@ -76,7 +76,7 @@ export default function App() {
   const [lowResourceMode, setLowResourceMode] = useState(false);
   const [capturingHotkey, setCapturingHotkey] = useState<"start" | "stop" | "pause" | null>(null);
   const [windows, setWindows] = useState<MinecraftWindow[]>([]);
-  const [selected, setSelected] = useState("");
+  const [selectedWindowIds, setSelectedWindowIds] = useState<string[]>([]);
   const [actions, setActions] = useState<ActionName[]>(["camera", "jump"]);
   const [interval, setIntervalValue] = useState("5");
   const [unit, setUnit] = useState<"seconds" | "minutes" | "hours">("minutes");
@@ -96,6 +96,8 @@ export default function App() {
     lastActionAt: null, nextActionAt: null, intervalMs: 300000,
     profileName: null, sessionStats: null
   });
+  const runtimeRunningRef = useRef(false);
+  runtimeRunningRef.current = status.running;
   const [update, setUpdate] = useState<UpdateState>({ status: "idle", message: "Проверка ещё не выполнялась" });
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [skipUpdateWarning, setSkipUpdateWarning] = useState(false);
@@ -113,7 +115,12 @@ export default function App() {
   const [pluginSearch, setPluginSearch] = useState("");
   const [pluginDetails, setPluginDetails] = useState<CatalogPlugin | InstalledPlugin | null>(null);
   const [pendingSetting, setPendingSetting] = useState<{ rollback: () => void } | null>(null);
-  const selectedWindow = useMemo(() => windows.find(w => w.id === selected), [windows, selected]);
+  const selectedWindows = useMemo(
+    () => selectedWindowIds
+      .map(id => windows.find(gameWindow => gameWindow.id === id))
+      .filter((gameWindow): gameWindow is MinecraftWindow => gameWindow !== undefined),
+    [windows, selectedWindowIds]
+  );
   const activeProfile = profileStore?.profiles.find(profile => profile.id === profileStore.activeProfileId) ?? null;
   const filteredPluginCatalog = pluginCatalog.filter(plugin =>
     `${plugin.name} ${plugin.description} ${plugin.author}`.toLocaleLowerCase().includes(pluginSearch.toLocaleLowerCase())
@@ -137,7 +144,10 @@ export default function App() {
           });
         }
         setLowResourceMode(saved.lowResourceMode === true);
-        if (saved.selected) setSelected(saved.selected);
+        const savedWindowIds = Array.isArray(saved.selectedWindows)
+          ? Array.from(new Set(saved.selectedWindows.filter((id: unknown): id is string => typeof id === "string")))
+          : typeof saved.selected === "string" && saved.selected ? [saved.selected] : [];
+        setSelectedWindowIds(savedWindowIds.slice(0, MAX_MINECRAFT_WINDOWS));
         setSkipUpdateWarning(saved.skipUpdateWarning === true);
         setMinimizeToTray(saved.minimizeToTray === true);
         setLaunchAtStartup(saved.launchAtStartup === true);
@@ -158,10 +168,11 @@ export default function App() {
     const offStatus = window.antiAfk.onStatus(setStatus);
     const offWindows = window.antiAfk.onWindowsChanged(found => {
       setWindows(found);
-      setSelected(current => {
-        if (!current || found.some(window => window.id === current)) return current;
-        notify(t("statusTargetLost"));
-        return "";
+      setSelectedWindowIds(current => {
+        if (runtimeRunningRef.current) return current;
+        const available = current.filter(id => found.some(gameWindow => gameWindow.id === id));
+        if (available.length) return available;
+        return found.length ? [found[0].id] : [];
       });
     });
     const showUpdate = (state: UpdateState) => {
@@ -196,11 +207,11 @@ export default function App() {
     if (!settingsLoaded) return;
     window.antiAfk.saveSettings({
       theme, language, style, animations, animationLevel, hotkeys, lowResourceMode,
-      actions, interval, unit, selected, skipUpdateWarning,
+      actions, interval, unit, selected: selectedWindowIds[0] ?? "", selectedWindows: selectedWindowIds, skipUpdateWarning,
       minimizeToTray, launchAtStartup, showActivityLog, overlayOpacity, overlaySize
     })
       .catch(() => notify("Не удалось сохранить настройки"));
-  }, [theme, language, style, animations, actions, interval, unit, selected, skipUpdateWarning,
+  }, [theme, language, style, animations, actions, interval, unit, selectedWindowIds, skipUpdateWarning,
     minimizeToTray, launchAtStartup, showActivityLog, overlayOpacity, overlaySize,
     animationLevel, hotkeys, lowResourceMode, settingsLoaded]);
 
@@ -287,14 +298,27 @@ export default function App() {
     try {
       const found = await window.antiAfk.detectWindows();
       setWindows(found);
-      if (found.length && !found.some(w => w.id === selected)) {
-        if (!status.running) setSelected(found[0].id);
-        else setSelected("");
-      }
+      setSelectedWindowIds(current => {
+        if (runtimeRunningRef.current) return current;
+        const available = current.filter(id => found.some(gameWindow => gameWindow.id === id));
+        return available.length ? available : found.length ? [found[0].id] : [];
+      });
       if (!found.length) setToast(t("toastNoWindows"));
     } catch {
       setToast(t("toastScanFailed"));
     } finally { setDetecting(false); }
+  }
+
+  function toggleWindowSelection(id: string) {
+    if (selectedWindowIds.includes(id)) {
+      setSelectedWindowIds(current => current.filter(windowId => windowId !== id));
+      return;
+    }
+    if (selectedWindowIds.length >= MAX_MINECRAFT_WINDOWS) {
+      notify(t("windowSelectionLimit"));
+      return;
+    }
+    setSelectedWindowIds(current => [...current, id]);
   }
 
   function notify(message: string) {
@@ -425,7 +449,7 @@ export default function App() {
   }
 
   async function start() {
-    if (!selectedWindow) return notify(t("toastWindowSelect"));
+    if (!selectedWindows.length) return notify(t("toastWindowSelect"));
     if (!actions.length) return notify(t("toastActionSelect"));
     if (!activeProfile) return notify(t("profileLoadFailed"));
     const multiplier = unit === "seconds" ? 1000 : unit === "minutes" ? 60000 : 3600000;
@@ -443,7 +467,7 @@ export default function App() {
       return notify(error instanceof Error ? error.message : t("randomBoundsInvalid"));
     }
     const result = await window.antiAfk.start({
-      target: selectedWindow,
+      targets: selectedWindows,
       profileId: activeProfile.id,
       profileName: activeProfile.name,
       actions,
@@ -452,7 +476,7 @@ export default function App() {
     notify(result.ok ? t("started") : result.message);
   }
 
-  const nav = [
+  const nav: { id: PageId; label: string; icon: typeof House }[] = [
     { id: "home" as const, label: t("home"), icon: House },
     { id: "keys" as const, label: t("hotkeys"), icon: Keyboard },
     { id: "stats" as const, label: t("statistics"), icon: BarChart3 },
@@ -537,7 +561,7 @@ export default function App() {
         })}</nav>
         <div className="sidebar-bottom">
           <div className="sidebar-status"><span className={`status-dot ${status.running ? "on" : ""}`} /><span>{status.running ? (status.paused ? t("paused") : t("working")) : t("notRunning")}</span></div>
-          <div className="version">ANTI-AFK · v1.0.5.1</div>
+          <div className="version">ANTI-AFK · v1.0.5.2</div>
         </div>
       </aside>
 
@@ -618,14 +642,25 @@ export default function App() {
           </div>
 
           <div className="panel window-panel">
-            <div className="panel-head"><div className="panel-title"><div className="icon-tile"><Monitor size={18}/></div><div><h2>{t("windowTitle")}</h2><p>{t("windowSubtitle")}</p></div></div>
-              <button className="button secondary small" onClick={scanWindows} disabled={detecting}><RefreshCw size={15} className={detecting ? "spin" : ""}/>{detecting ? t("searching") : t("refresh")}</button>
+            <div className="panel-head"><div className="panel-title"><div className="icon-tile"><Monitor size={18}/></div><div><h2>{t("windowTitle")}</h2><p>{t("multiWindowSubtitle")}</p></div></div>
+              <button className="button secondary small" onClick={scanWindows} disabled={detecting || status.running}><RefreshCw size={15} className={detecting ? "spin" : ""}/>{detecting ? t("searching") : t("refresh")}</button>
             </div>
-            <div className="select-wrap"><Gamepad2 size={18}/><select value={selected} onChange={e => setSelected(e.target.value)} disabled={status.running}>
-              <option value="">{t("chooseWindow")}</option>
-              {windows.map(w => <option value={w.id} key={w.id}>{w.title} · {w.processName} · PID {w.pid}</option>)}
-            </select><ChevronDown size={16}/></div>
-            <div className="window-foot"><span className={`status-dot ${selectedWindow ? "on" : ""}`}/>{selectedWindow ? `${selectedWindow.processName} (PID ${selectedWindow.pid})` : t("noWindow")}<span className="muted">{t("javaBedrock")}</span></div>
+            <div className="window-options">
+              {windows.map(gameWindow => {
+                const checked = selectedWindowIds.includes(gameWindow.id);
+                return <label className={`window-option ${checked ? "selected" : ""}`} key={gameWindow.id}>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={status.running || (!checked && selectedWindowIds.length >= MAX_MINECRAFT_WINDOWS)}
+                    onChange={() => toggleWindowSelection(gameWindow.id)}
+                  />
+                  <span><strong>{gameWindow.title}</strong><small>{gameWindow.processName} · PID {gameWindow.pid}</small></span>
+                </label>;
+              })}
+              {!windows.length && <div className="window-empty">{t("noWindow")}</div>}
+            </div>
+            <div className="window-foot"><span className={`status-dot ${selectedWindows.length ? "on" : ""}`}/>{t("selectedWindowCount", { count: selectedWindows.length })}<span className="muted">{t("javaBedrock")}</span></div>
           </div>
 
           <div className="content-grid">
@@ -638,7 +673,7 @@ export default function App() {
                   <span className={`switch ${checked ? "enabled" : ""}`}><i/></span>
                 </button>;
               })}</div>
-              <div className="hint"><AlertCircle size={15}/> {t("focusHint")}</div>
+              <div className="hint"><AlertCircle size={15}/> {t("multiWindowHint")}</div>
               {status.running && <button className="button secondary small overlay-toggle" onClick={() => void window.antiAfk.showOverlay()}><Clock3 size={15}/>{t("showTimer")}</button>}
             </div>
 
@@ -770,7 +805,6 @@ export default function App() {
             <button className="switch-row" aria-pressed={showActivityLog} onClick={() => {
               const nextValue = !showActivityLog;
               setShowActivityLog(nextValue);
-              if (!nextValue && page === "log") setPage("settings");
             }}><span>{t("showActivityLog")}</span><span className={`switch ${showActivityLog ? "enabled" : ""}`}><i/></span></button>
           </div>
           <div className="panel settings-card">
@@ -843,7 +877,7 @@ export default function App() {
 
         {page === "about" && <section className="page">
           <div className="page-heading"><div><div className="eyebrow">{t("application")}</div><h1>{t("about")}</h1><p>{t("aboutSubtitle")}</p></div></div>
-          <div className="panel about-hero"><img className="about-logo" src={logo} alt="Anti-AFK" /><div><h2>Anti-AFK</h2><p>{t("appSummary")}</p><span className="version-tag">v1.0.5.1</span></div></div>
+          <div className="panel about-hero"><img className="about-logo" src={logo} alt="Anti-AFK" /><div><h2>Anti-AFK</h2><p>{t("appSummary")}</p><span className="version-tag">v1.0.5.2</span></div></div>
           <div className="panel update-panel"><div className="panel-head"><div><h2>{t("updates")}</h2><p>{localizeUpdateMessage()}</p></div><Download size={19} className="muted-icon"/></div>
             {update.version && <div className="available-version">{t("availableVersion")}: <strong>{update.version}</strong></div>}
             <div className="update-actions"><button className="button secondary" onClick={() => window.antiAfk.checkUpdates()} disabled={update.status === "checking" || update.status === "downloading"}><RefreshCw size={15}/>{t("checkUpdates")}</button>

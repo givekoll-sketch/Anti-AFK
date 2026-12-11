@@ -27,7 +27,9 @@ export default function Overlay() {
       if (settings?.language && ["ru", "en", "es", "pt", "ko", "ja", "zh", "pl"].includes(settings.language)) {
         setLanguage(settings.language);
       }
-      if (Number.isFinite(settings?.overlayOpacity)) setOpacity(Math.min(100, Math.max(35, settings.overlayOpacity)));
+      if (typeof settings?.overlayOpacity === "number" && Number.isFinite(settings.overlayOpacity)) {
+        setOpacity(Math.min(100, Math.max(35, settings.overlayOpacity)));
+      }
       if (["compact", "normal", "large"].includes(settings?.overlaySize)) setSize(settings.overlaySize);
       if (typeof settings?.animations === "boolean") {
         document.documentElement.dataset.animations = String(settings.animations);
@@ -36,7 +38,9 @@ export default function Overlay() {
     const offStatus = window.antiAfk.onStatus(setStatus);
     const offSettings = window.antiAfk.onSettings(settings => {
       if (settings.language) setLanguage(settings.language);
-      if (Number.isFinite(settings.overlayOpacity)) setOpacity(Math.min(100, Math.max(35, settings.overlayOpacity)));
+      if (typeof settings.overlayOpacity === "number" && Number.isFinite(settings.overlayOpacity)) {
+        setOpacity(Math.min(100, Math.max(35, settings.overlayOpacity)));
+      }
       if (settings.overlaySize) setSize(settings.overlaySize);
       if (typeof settings.animations === "boolean") {
         document.documentElement.dataset.animations = String(settings.animations);

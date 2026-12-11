@@ -38,7 +38,7 @@ export type RuntimeStatus = {
 };
 
 export type StartConfig = {
-  target: MinecraftWindow;
+  targets: MinecraftWindow[];
   profileId: string;
   profileName: string;
   actions: ActionName[];
@@ -59,6 +59,7 @@ export type AppSettings = {
   overlayX?: number;
   overlayY?: number;
   selected?: string;
+  selectedWindows?: string[];
   skipUpdateWarning?: boolean;
   minimizeToTray?: boolean;
   launchAtStartup?: boolean;

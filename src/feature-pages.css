@@ -974,6 +974,66 @@ button.choice-chip:not(:disabled):hover {
   padding-left: 10px;
 }
 
+.window-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 8px;
+  max-height: 190px;
+  overflow: auto;
+}
+
+.window-option {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 10px 12px;
+  color: var(--muted);
+  background: var(--panel2);
+  cursor: pointer;
+}
+
+.window-option.selected {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent-bg) 55%, var(--panel));
+}
+
+.window-option input {
+  flex: 0 0 auto;
+  accent-color: var(--accent);
+}
+
+.window-option span {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.window-option strong,
+.window-option small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.window-option strong {
+  font-size: 10px;
+}
+
+.window-option small,
+.window-empty {
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.window-empty {
+  padding: 12px 2px;
+}
+
 @media (max-width: 980px) {
   .language-choices,
   .style-choices {

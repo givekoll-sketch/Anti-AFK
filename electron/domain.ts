@@ -1,8 +1,36 @@
-import type { ActionName, IntervalConfig, Profile } from "./shared";
+import type { ActionName, IntervalConfig, MinecraftWindow, Profile } from "./shared";
 
 export const MIN_INTERVAL_MS = 5000;
 export const MAX_INTERVAL_MS = 2147480000;
+export const MAX_MINECRAFT_WINDOWS = 3;
 const allowedActions = new Set<ActionName>(["camera", "jump", "walk"]);
+
+export function normalizeMinecraftTargets(value: unknown): MinecraftWindow[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_MINECRAFT_WINDOWS) {
+    throw new Error(`Выберите от 1 до ${MAX_MINECRAFT_WINDOWS} окон Minecraft`);
+  }
+  const seenPids = new Set<number>();
+  return value.map((item, index) => {
+    if (!item || typeof item !== "object") {
+      throw new Error(`Окно Minecraft №${index + 1} имеет неверный формат`);
+    }
+    const target = item as Record<string, unknown>;
+    if (typeof target.pid !== "number" || !Number.isInteger(target.pid) || target.pid <= 0 ||
+      typeof target.id !== "string" || target.id !== String(target.pid) ||
+      typeof target.title !== "string" || !target.title ||
+      typeof target.processName !== "string" || !target.processName ||
+      seenPids.has(target.pid)) {
+      throw new Error(`Окно Minecraft №${index + 1} имеет неверный формат`);
+    }
+    seenPids.add(target.pid);
+    return {
+      id: target.id,
+      title: target.title,
+      processName: target.processName,
+      pid: target.pid
+    };
+  });
+}
 
 export function normalizeInterval(value: unknown): IntervalConfig {
   if (!value || typeof value !== "object") throw new Error("Интервал имеет неверный формат");

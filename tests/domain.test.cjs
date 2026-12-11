@@ -1,6 +1,12 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { chooseIntervalMs, migrateLegacyProfile, normalizeInterval, validateProfile } = require("../dist-electron/domain.js");
+const {
+  chooseIntervalMs,
+  migrateLegacyProfile,
+  normalizeInterval,
+  normalizeMinecraftTargets,
+  validateProfile
+} = require("../dist-electron/domain.js");
 
 test("fixed and random intervals honor inclusive bounds", () => {
   assert.equal(chooseIntervalMs({ mode: "fixed", intervalMs: 5000 }), 5000);
@@ -37,4 +43,27 @@ test("profile validation trims the name and removes duplicate actions", () => {
   });
   assert.equal(profile.name, "Test");
   assert.deepEqual(profile.actions, ["jump"]);
+});
+
+test("Minecraft target validation accepts up to three distinct windows", () => {
+  const targets = [101, 202, 303].map(pid => ({
+    id: String(pid),
+    title: `Minecraft ${pid}`,
+    processName: "java",
+    pid
+  }));
+  assert.deepEqual(normalizeMinecraftTargets(targets), targets);
+});
+
+test("Minecraft target validation rejects empty, duplicate, malformed, and oversized selections", () => {
+  const target = { id: "101", title: "Minecraft", processName: "java", pid: 101 };
+  assert.throws(() => normalizeMinecraftTargets([]));
+  assert.throws(() => normalizeMinecraftTargets([target, target]));
+  assert.throws(() => normalizeMinecraftTargets([{ ...target, pid: -1 }]));
+  assert.throws(() => normalizeMinecraftTargets([
+    target,
+    { ...target, id: "202", pid: 202 },
+    { ...target, id: "303", pid: 303 },
+    { ...target, id: "404", pid: 404 }
+  ]));
 });

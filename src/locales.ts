@@ -8,7 +8,8 @@ type ExtraLocaleKey =
   | "traySettings" | "traySettingsSubtitle" | "minimizeToTray" | "launchAtStartup"
   | "overlaySettings" | "overlaySettingsSubtitle" | "overlayOpacity" | "overlaySize"
   | "overlayCompact" | "overlayNormal" | "overlayLarge"
-  | "addons" | "addonsSubtitle" | "showActivityLog";
+  | "addons" | "addonsSubtitle" | "showActivityLog"
+  | "multiWindowSubtitle" | "selectedWindowCount" | "multiWindowHint" | "windowSelectionLimit";
 export type LocaleKey = keyof typeof ru | ExtraLocaleKey;
 
 const ru = {
@@ -16,7 +17,7 @@ const ru = {
   log: "Лог действий", settings: "Настройки", plugins: "Плагины", about: "О программе",
   working: "Работает", paused: "На паузе", notRunning: "Не запущено", ready: "Готов к работе",
   homeEyebrow: "УПРАВЛЕНИЕ", homeSubtitle: "Настройте действия для выбранного клиента Minecraft.",
-  windowTitle: "Окно Minecraft", windowSubtitle: "Выберите клиент, с которым будет работать программа",
+  windowTitle: "Окна Minecraft", windowSubtitle: "Выберите клиент, с которым будет работать программа",
   refresh: "Обновить", searching: "Поиск...", chooseWindow: "Выберите обнаруженное окно",
   noWindow: "Окно не выбрано", javaBedrock: "Поддержка Java и Bedrock",
   actions: "Действия", actionsSubtitle: "Что выполнять во время активности",
@@ -84,11 +85,11 @@ const ru = {
   languageChinese: "Китайский", languagePolish: "Польский"
 };
 
-const en: Record<LocaleKey, string> = {
+const en: Record<keyof typeof ru, string> = {
   menu: "MENU", brandSubtitle: "Minecraft utility", home: "Home", hotkeys: "Hotkeys", log: "Activity log",
   settings: "Settings", plugins: "Plugins", about: "About", working: "Running", paused: "Paused",
   notRunning: "Stopped", ready: "Ready", homeEyebrow: "CONTROL",
-  homeSubtitle: "Configure actions for the selected Minecraft client.", windowTitle: "Minecraft window",
+  homeSubtitle: "Configure actions for the selected Minecraft client.", windowTitle: "Minecraft windows",
   windowSubtitle: "Choose the game client Anti-AFK should control", refresh: "Refresh", searching: "Searching...",
   chooseWindow: "Select a detected window", noWindow: "No window selected", javaBedrock: "Java and Bedrock supported",
   actions: "Actions", actionsSubtitle: "Choose what to do to stay active", camera: "Camera turn",
@@ -146,11 +147,11 @@ const en: Record<LocaleKey, string> = {
   languageChinese: "Chinese", languagePolish: "Polish"
 };
 
-const es: Record<LocaleKey, string> = {
+const es: Record<keyof typeof ru, string> = {
   menu: "MENÚ", brandSubtitle: "Utilidad de Minecraft", home: "Inicio", hotkeys: "Atajos", log: "Registro",
   settings: "Ajustes", plugins: "Plugins", about: "Acerca de", working: "En ejecución", paused: "En pausa",
   notRunning: "Detenido", ready: "Listo", homeEyebrow: "CONTROL",
-  homeSubtitle: "Configura acciones para el cliente de Minecraft seleccionado.", windowTitle: "Ventana de Minecraft",
+  homeSubtitle: "Configura acciones para el cliente de Minecraft seleccionado.", windowTitle: "Ventanas de Minecraft",
   windowSubtitle: "Elige el cliente que controlará Anti-AFK", refresh: "Actualizar", searching: "Buscando...",
   chooseWindow: "Selecciona una ventana detectada", noWindow: "Ninguna ventana seleccionada",
   javaBedrock: "Compatible con Java y Bedrock", actions: "Acciones", actionsSubtitle: "Elige cómo mantener la actividad",
@@ -210,11 +211,11 @@ const es: Record<LocaleKey, string> = {
   languageChinese: "Chino", languagePolish: "Polaco"
 };
 
-const pt: Record<LocaleKey, string> = {
+const pt: Record<keyof typeof ru, string> = {
   menu: "MENU", brandSubtitle: "Utilitário Minecraft", home: "Início", hotkeys: "Atalhos", log: "Registro",
   settings: "Configurações", plugins: "Plugins", about: "Sobre", working: "Em execução", paused: "Pausado",
   notRunning: "Parado", ready: "Pronto", homeEyebrow: "CONTROLE",
-  homeSubtitle: "Configure ações para o cliente Minecraft selecionado.", windowTitle: "Janela do Minecraft",
+  homeSubtitle: "Configure ações para o cliente Minecraft selecionado.", windowTitle: "Janelas do Minecraft",
   windowSubtitle: "Escolha o cliente controlado pelo Anti-AFK", refresh: "Atualizar", searching: "Buscando...",
   chooseWindow: "Selecione uma janela detectada", noWindow: "Nenhuma janela selecionada",
   javaBedrock: "Compatível com Java e Bedrock", actions: "Ações", actionsSubtitle: "Escolha como manter a atividade",
@@ -274,7 +275,7 @@ const pt: Record<LocaleKey, string> = {
   languageChinese: "Chinês", languagePolish: "Polonês"
 };
 
-const ko: Record<LocaleKey, string> = {
+const ko: Record<keyof typeof ru, string> = {
   menu: "메뉴", brandSubtitle: "마인크래프트 유틸리티", home: "홈", hotkeys: "단축키", log: "활동 로그",
   settings: "설정", plugins: "플러그인", about: "정보", working: "실행 중", paused: "일시 정지",
   notRunning: "중지됨", ready: "준비됨", homeEyebrow: "제어", started: "Anti-AFK 시작됨",
@@ -337,7 +338,7 @@ const ko: Record<LocaleKey, string> = {
   languageChinese: "중국어", languagePolish: "폴란드어"
 };
 
-const ja: Record<LocaleKey, string> = {
+const ja: Record<keyof typeof ru, string> = {
   menu: "メニュー", brandSubtitle: "Minecraft ユーティリティ", home: "ホーム", hotkeys: "ホットキー",
   log: "操作ログ", settings: "設定", plugins: "プラグイン", about: "情報", working: "実行中",
   paused: "一時停止", notRunning: "停止中", ready: "準備完了", homeEyebrow: "コントロール",
@@ -403,7 +404,7 @@ const ja: Record<LocaleKey, string> = {
   languageChinese: "中国語", languagePolish: "ポーランド語"
 };
 
-const zh: Record<LocaleKey, string> = {
+const zh: Record<keyof typeof ru, string> = {
   menu: "菜单", brandSubtitle: "Minecraft 工具", home: "主页", hotkeys: "快捷键", log: "活动日志",
   settings: "设置", plugins: "插件", about: "关于", working: "运行中", paused: "已暂停",
   notRunning: "已停止", ready: "就绪", homeEyebrow: "控制",
@@ -463,7 +464,7 @@ const zh: Record<LocaleKey, string> = {
   languageChinese: "中文", languagePolish: "波兰语"
 };
 
-const pl: Record<LocaleKey, string> = {
+const pl: Record<keyof typeof ru, string> = {
   menu: "MENU", brandSubtitle: "Narzędzie Minecraft", home: "Główna", hotkeys: "Skróty",
   log: "Dziennik", settings: "Ustawienia", plugins: "Wtyczki", about: "O programie",
   working: "Działa", paused: "Wstrzymano", notRunning: "Zatrzymano", ready: "Gotowy",
@@ -551,7 +552,7 @@ export const localeText: Record<Language, Record<keyof typeof ru, string>> = {
   nl: en
 };
 
-const extraLocaleText: Partial<Record<Language, Record<ExtraLocaleKey, string>>> = {
+const extraLocaleText: Partial<Record<Language, Partial<Record<ExtraLocaleKey, string>>>> = {
   ru: {
     profiles: "Профили", profileSubtitle: "Сохраняйте действия и интервалы для быстрого переключения.",
     createProfile: "Создать", renameProfile: "Переименовать", copyProfile: "Копировать", deleteProfile: "Удалить",
@@ -568,6 +569,10 @@ const extraLocaleText: Partial<Record<Language, Record<ExtraLocaleKey, string>>>
     minimizeToTray: "Сворачивать в трей при закрытии окна", launchAtStartup: "Запускать вместе с Windows",
     addons: "Дополнения", addonsSubtitle: "Выберите дополнительные разделы бокового меню.",
     showActivityLog: "Показывать лог действий",
+    multiWindowSubtitle: "Выберите до трёх клиентов. Действия выполняются по очереди.",
+    selectedWindowCount: "Выбрано окон: {count}",
+    multiWindowHint: "Anti-AFK переключает фокус между окнами. В каждом Minecraft переключите F3+P и убедитесь, что «Pause on lost focus» отключено. Esc по-прежнему открывает меню игры.",
+    windowSelectionLimit: "Можно выбрать не более трёх окон Minecraft.",
     overlaySettings: "Таймер-оверлей", overlaySettingsSubtitle: "Настройте отображение таймера поверх игры.",
     overlayOpacity: "Прозрачность", overlaySize: "Размер", overlayCompact: "Компактный",
     overlayNormal: "Обычный", overlayLarge: "Большой"
@@ -588,6 +593,10 @@ const extraLocaleText: Partial<Record<Language, Record<ExtraLocaleKey, string>>>
     minimizeToTray: "Minimize to tray when closing the window", launchAtStartup: "Launch with Windows",
     addons: "Add-ons", addonsSubtitle: "Choose extra sections to show in the sidebar.",
     showActivityLog: "Show activity log",
+    multiWindowSubtitle: "Select up to three clients. Actions run on each one in sequence.",
+    selectedWindowCount: "{count} windows selected",
+    multiWindowHint: "Anti-AFK switches focus between windows. In each Minecraft instance, toggle F3+P and confirm “Pause on lost focus” is disabled. Esc still opens the game's menu.",
+    windowSelectionLimit: "You can select up to three Minecraft windows.",
     overlaySettings: "Timer overlay", overlaySettingsSubtitle: "Customize the timer displayed over the game.",
     overlayOpacity: "Opacity", overlaySize: "Size", overlayCompact: "Compact", overlayNormal: "Normal", overlayLarge: "Large"
   },
