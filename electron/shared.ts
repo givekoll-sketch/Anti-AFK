@@ -24,6 +24,15 @@ export type SessionStats = {
   cycles: number;
   actionCounts: Record<ActionName, number>;
   errors: number;
+  clientStats?: ClientSessionStats[];
+};
+
+export type ClientSessionStats = {
+  targetId: string;
+  clientNumber: number;
+  actionCounts: Record<ActionName, number>;
+  errors: number;
+  lastActionAt?: number;
 };
 
 export type RuntimeStatus = {
@@ -35,6 +44,14 @@ export type RuntimeStatus = {
   intervalMs: number;
   profileName: string | null;
   sessionStats: SessionStats | null;
+  targetStatuses?: TargetRuntimeStatus[];
+};
+
+export type TargetRuntimeStatus = {
+  id: string;
+  title: string;
+  state: "waiting" | "preparing" | "active" | "unfocused" | "unavailable" | "error";
+  message?: string;
 };
 
 export type StartConfig = {
@@ -45,7 +62,7 @@ export type StartConfig = {
   interval: IntervalConfig;
 };
 
-export type MinecraftWindow = { id: string; title: string; processName: string; pid: number };
+export type MinecraftWindow = { id: string; title: string; processName: string; pid: number; hwnd: string };
 
 export type AppSettings = {
   theme?: "dark" | "light" | "midnight" | "ocean" | "forest" | "sunset" | "rose" | "amethyst";
@@ -65,5 +82,6 @@ export type AppSettings = {
   launchAtStartup?: boolean;
   overlayOpacity?: number;
   overlaySize?: "compact" | "normal" | "large";
+  overlayStyle?: "glass" | "minimal" | "hud" | "wide";
   [key: string]: unknown;
 };

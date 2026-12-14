@@ -8,7 +8,16 @@ type ExtraLocaleKey =
   | "traySettings" | "traySettingsSubtitle" | "minimizeToTray" | "launchAtStartup"
   | "overlaySettings" | "overlaySettingsSubtitle" | "overlayOpacity" | "overlaySize"
   | "overlayCompact" | "overlayNormal" | "overlayLarge"
-  | "addons" | "addonsSubtitle" | "showActivityLog"
+  | "overlayStyle" | "overlayStyleGlass" | "overlayStyleGlassDesc"
+  | "overlayStyleMinimal" | "overlayStyleMinimalDesc" | "overlayStyleHud" | "overlayStyleHudDesc"
+  | "overlayStyleWide" | "overlayStyleWideDesc"
+  | "addons" | "addonsSubtitle" | "showActivityLog" | "profileImport" | "profileExport"
+  | "profileImported" | "profileExported"
+  | "clearLogs" | "clearLogsConfirm"
+  | "totalRuntime" | "sessionsCount" | "successfulActions"
+  | "statusPreparing" | "statusWaiting" | "statusExecuting" | "statusFocusLost" | "statusInputError"
+  | "statusElevation" | "windowFound"
+  | "statusTargetPartial" | "clientNumber"
   | "multiWindowSubtitle" | "selectedWindowCount" | "multiWindowHint" | "windowSelectionLimit";
 export type LocaleKey = keyof typeof ru | ExtraLocaleKey;
 
@@ -561,6 +570,7 @@ const extraLocaleText: Partial<Record<Language, Partial<Record<ExtraLocaleKey, s
     randomMin: "Минимум", randomMax: "Максимум", randomIntervalHint: "Интервал случайно выбирается в заданных границах.",
     randomBoundsInvalid: "Проверьте интервал: минимум 5 секунд, а минимальное значение не больше максимального.",
     statistics: "Статистика", statisticsSubtitle: "Текущая и предыдущие сессии Anti-AFK.",
+    totalRuntime: "Общее время", sessionsCount: "Сессии", successfulActions: "Успешные действия",
     sessionCurrent: "Текущая сессия", sessionDuration: "Длительность", cyclesCompleted: "Циклы",
     cameraCount: "Камера", jumpCount: "Прыжки", walkCount: "Ходьба", errorsCount: "Ошибки",
     noSessions: "Сохранённых сессий пока нет", localStatsNote: "История сессий хранится локально; последние 100 сессий.",
@@ -573,9 +583,22 @@ const extraLocaleText: Partial<Record<Language, Partial<Record<ExtraLocaleKey, s
     selectedWindowCount: "Выбрано окон: {count}",
     multiWindowHint: "Anti-AFK переключает фокус между окнами. В каждом Minecraft переключите F3+P и убедитесь, что «Pause on lost focus» отключено. Esc по-прежнему открывает меню игры.",
     windowSelectionLimit: "Можно выбрать не более трёх окон Minecraft.",
+    profileImport: "Импорт", profileExport: "Экспорт",
+    profileImported: "Профиль импортирован", profileExported: "Профиль экспортирован",
+    clearLogs: "Очистить журнал", clearLogsConfirm: "Очистить журнал действий? Это нельзя отменить.",
+    statusPreparing: "Подготовка управления", statusWaiting: "Ожидание выполнения",
+    statusExecuting: "Выполняется: {action}", statusFocusLost: "Окно потеряло фокус или не удалось его активировать",
+    statusInputError: "Не удалось отправить ввод", statusElevation: "Windows отклонила ввод. Запустите Anti-AFK с теми же правами, что и Minecraft.",
+    windowFound: "Окно найдено",
+    statusTargetPartial: "Окно недоступно: {window}. Остальные клиенты продолжают работу.",
+    clientNumber: "Клиент {number}",
     overlaySettings: "Таймер-оверлей", overlaySettingsSubtitle: "Настройте отображение таймера поверх игры.",
     overlayOpacity: "Прозрачность", overlaySize: "Размер", overlayCompact: "Компактный",
-    overlayNormal: "Обычный", overlayLarge: "Большой"
+    overlayNormal: "Обычный", overlayLarge: "Большой", overlayStyle: "Вариант оверлея",
+    overlayStyleGlass: "Стекло", overlayStyleGlassDesc: "Полупрозрачная карточка",
+    overlayStyleMinimal: "Минимализм", overlayStyleMinimalDesc: "Лаконичный компактный вид",
+    overlayStyleHud: "Игровой HUD", overlayStyleHudDesc: "Контрастный игровой стиль",
+    overlayStyleWide: "Широкий", overlayStyleWideDesc: "Горизонтальная панель"
   },
   en: {
     profiles: "Profiles", profileSubtitle: "Save actions and intervals for quick switching.",
@@ -585,6 +608,7 @@ const extraLocaleText: Partial<Record<Language, Partial<Record<ExtraLocaleKey, s
     randomMin: "Minimum", randomMax: "Maximum", randomIntervalHint: "The interval is randomly chosen within these bounds.",
     randomBoundsInvalid: "Check the interval: minimum is 5 seconds and minimum must not exceed maximum.",
     statistics: "Statistics", statisticsSubtitle: "Current and previous Anti-AFK sessions.",
+    totalRuntime: "Total runtime", sessionsCount: "Sessions", successfulActions: "Successful actions",
     sessionCurrent: "Current session", sessionDuration: "Duration", cyclesCompleted: "Cycles",
     cameraCount: "Camera", jumpCount: "Jumps", walkCount: "Walks", errorsCount: "Errors",
     noSessions: "No saved sessions yet", localStatsNote: "Session history is stored locally; the latest 100 sessions.",
@@ -597,8 +621,21 @@ const extraLocaleText: Partial<Record<Language, Partial<Record<ExtraLocaleKey, s
     selectedWindowCount: "{count} windows selected",
     multiWindowHint: "Anti-AFK switches focus between windows. In each Minecraft instance, toggle F3+P and confirm “Pause on lost focus” is disabled. Esc still opens the game's menu.",
     windowSelectionLimit: "You can select up to three Minecraft windows.",
+    profileImport: "Import", profileExport: "Export",
+    profileImported: "Profile imported", profileExported: "Profile exported",
+    clearLogs: "Clear log", clearLogsConfirm: "Clear the activity log? This cannot be undone.",
+    statusPreparing: "Preparing input", statusWaiting: "Waiting for the next action",
+    statusExecuting: "Running: {action}", statusFocusLost: "Minecraft lost focus or could not be activated",
+    statusInputError: "Could not send input", statusElevation: "Windows blocked input. Run Anti-AFK with the same permissions as Minecraft.",
+    windowFound: "Window found",
+    statusTargetPartial: "Window unavailable: {window}. Other clients continue.",
+    clientNumber: "Client {number}",
     overlaySettings: "Timer overlay", overlaySettingsSubtitle: "Customize the timer displayed over the game.",
-    overlayOpacity: "Opacity", overlaySize: "Size", overlayCompact: "Compact", overlayNormal: "Normal", overlayLarge: "Large"
+    overlayOpacity: "Opacity", overlaySize: "Size", overlayCompact: "Compact", overlayNormal: "Normal", overlayLarge: "Large",
+    overlayStyle: "Overlay style", overlayStyleGlass: "Glass", overlayStyleGlassDesc: "Translucent card",
+    overlayStyleMinimal: "Minimal", overlayStyleMinimalDesc: "Clean and compact",
+    overlayStyleHud: "Game HUD", overlayStyleHudDesc: "High-contrast gaming look",
+    overlayStyleWide: "Wide", overlayStyleWideDesc: "Horizontal status bar"
   },
   es: {
     profiles: "Perfiles", profileSubtitle: "Guarda acciones e intervalos para cambiar rápidamente.",

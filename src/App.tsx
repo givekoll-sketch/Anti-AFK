@@ -4,7 +4,7 @@ import {
   RefreshCw, Play, Square, Pause, CheckCircle2, AlertCircle,
   Clock3, RotateCw, Footprints, ArrowUp, Download, Github, ScrollText,
   SlidersHorizontal, Puzzle, Languages, Palette, Sparkles, ExternalLink, Store,
-  Trash2, Power, X, Search, Copy, Pencil, Plus, BarChart3
+  Trash2, Power, X, Search, Copy, Pencil, Plus, BarChart3, Upload
 } from "lucide-react";
 import logoSmall from "../assets/logo-small.png";
 import logo from "../assets/logo.png";
@@ -29,6 +29,7 @@ type PageId = "home" | "keys" | "log" | "stats" | "settings" | "plugins" | "abou
 type AppLogEntry = { timestamp: string; level: "info" | "warning" | "error"; message: string };
 type ThemeId = "dark" | "light" | "midnight" | "ocean" | "forest" | "sunset" | "rose" | "amethyst";
 type StyleId = "default" | "minecraft" | "oled" | "nether" | "end" | "aurora" | "forest" | "ocean" | "sunset" | "graphite";
+type OverlayStyleId = "glass" | "minimal" | "hud" | "wide";
 const actionInfo: { id: ActionName; title: LocaleKey; desc: LocaleKey; icon: any }[] = [
   { id: "camera", title: "camera", desc: "cameraDesc", icon: RotateCw },
   { id: "jump", title: "jump", desc: "jumpDesc", icon: ArrowUp },
@@ -61,7 +62,50 @@ function SessionCard({ stats, t, current = false }: { stats: SessionStats; t: Tr
         <span><strong>{stats.actionCounts.walk}</strong>{t("walkCount")}</span>
         <span><strong>{stats.errors}</strong>{t("errorsCount")}</span>
       </div>
+      {stats.clientStats?.length ? <details className="session-targets">
+        <summary>{t("selectedWindowCount", { count: stats.clientStats.length })}</summary>
+        <div className="session-targets-list">{stats.clientStats.map(client => <div key={client.targetId}>
+          <strong>{t("clientNumber", { number: client.clientNumber })}</strong>
+          <span>{t("cameraCount")}: {client.actionCounts.camera} · {t("jumpCount")}: {client.actionCounts.jump} · {t("walkCount")}: {client.actionCounts.walk} · {t("errorsCount")}: {client.errors}{client.lastActionAt ? ` · ${t("lastAction")}: ${new Date(client.lastActionAt).toLocaleTimeString()}` : ""}</span>
+        </div>)}</div>
+      </details> : null}
     </article>
+  );
+}
+
+function StatisticsOverview({
+  history,
+  current,
+  t
+}: {
+  history: SessionStats[];
+  current: SessionStats | null;
+  t: Translate;
+}) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!current) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [current]);
+  const sessions = current ? [...history, current] : history;
+  const durationMs = sessions.reduce(
+    (total, session) => total + Math.max(0, (session.endedAt ?? now) - session.startedAt),
+    0
+  );
+  const durationText = `${Math.floor(durationMs / 3600000).toString().padStart(2, "0")}:${Math.floor((durationMs % 3600000) / 60000).toString().padStart(2, "0")}:${Math.floor((durationMs % 60000) / 1000).toString().padStart(2, "0")}`;
+  const successfulActions = sessions.reduce(
+    (total, session) => total + session.actionCounts.camera + session.actionCounts.jump + session.actionCounts.walk,
+    0
+  );
+  const errors = sessions.reduce((total, session) => total + session.errors, 0);
+  return (
+    <div className="panel session-metrics stats-overview">
+      <span><strong>{durationText}</strong>{t("totalRuntime")}</span>
+      <span><strong>{sessions.length}</strong>{t("sessionsCount")}</span>
+      <span><strong>{successfulActions}</strong>{t("successfulActions")}</span>
+      <span><strong>{errors}</strong>{t("errorsCount")}</span>
+    </div>
   );
 }
 
@@ -91,6 +135,7 @@ export default function App() {
   const [showActivityLog, setShowActivityLog] = useState(false);
   const [overlayOpacity, setOverlayOpacity] = useState(80);
   const [overlaySize, setOverlaySize] = useState<"compact" | "normal" | "large">("normal");
+  const [overlayStyle, setOverlayStyle] = useState<OverlayStyleId>("glass");
   const [status, setStatus] = useState<RuntimeStatus>({
     running: false, paused: false, message: "Ожидание запуска",
     lastActionAt: null, nextActionAt: null, intervalMs: 300000,
@@ -154,6 +199,7 @@ export default function App() {
         setShowActivityLog(saved.showActivityLog === true);
         if (Number.isFinite(saved.overlayOpacity)) setOverlayOpacity(Math.min(100, Math.max(35, saved.overlayOpacity)));
         if (["compact", "normal", "large"].includes(saved.overlaySize)) setOverlaySize(saved.overlaySize);
+        if (["glass", "minimal", "hud", "wide"].includes(saved.overlayStyle)) setOverlayStyle(saved.overlayStyle);
         if (saved.unit === "seconds" || saved.unit === "minutes" || saved.unit === "hours") setUnit(saved.unit);
       }
       return window.antiAfk.getProfiles().then(store => {
@@ -208,11 +254,11 @@ export default function App() {
     window.antiAfk.saveSettings({
       theme, language, style, animations, animationLevel, hotkeys, lowResourceMode,
       actions, interval, unit, selected: selectedWindowIds[0] ?? "", selectedWindows: selectedWindowIds, skipUpdateWarning,
-      minimizeToTray, launchAtStartup, showActivityLog, overlayOpacity, overlaySize
+      minimizeToTray, launchAtStartup, showActivityLog, overlayOpacity, overlaySize, overlayStyle
     })
       .catch(() => notify("Не удалось сохранить настройки"));
   }, [theme, language, style, animations, actions, interval, unit, selectedWindowIds, skipUpdateWarning,
-    minimizeToTray, launchAtStartup, showActivityLog, overlayOpacity, overlaySize,
+    minimizeToTray, launchAtStartup, showActivityLog, overlayOpacity, overlaySize, overlayStyle,
     animationLevel, hotkeys, lowResourceMode, settingsLoaded]);
 
   useEffect(() => {
@@ -324,6 +370,16 @@ export default function App() {
   function notify(message: string) {
     setToast(message);
     window.setTimeout(() => setToast(""), 2800);
+  }
+
+  async function clearActivityLog() {
+    if (!window.confirm(t("clearLogsConfirm"))) return;
+    try {
+      await window.antiAfk.clearLogs();
+      setLogs([]);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Не удалось очистить журнал");
+    }
   }
 
   async function refreshPlugins() {
@@ -448,6 +504,28 @@ export default function App() {
     }
   }
 
+  async function importProfile() {
+    try {
+      const store = await window.antiAfk.importProfile();
+      if (store) {
+        await applyProfileStore(store);
+        notify(t("profileImported"));
+      }
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Не удалось импортировать профиль");
+    }
+  }
+
+  async function exportProfile() {
+    if (!activeProfile) return;
+    try {
+      await saveActiveProfile();
+      if (await window.antiAfk.exportProfile(activeProfile.id)) notify(t("profileExported"));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Не удалось экспортировать профиль");
+    }
+  }
+
   async function start() {
     if (!selectedWindows.length) return notify(t("toastWindowSelect"));
     if (!actions.length) return notify(t("toastActionSelect"));
@@ -466,14 +544,18 @@ export default function App() {
     } catch (error) {
       return notify(error instanceof Error ? error.message : t("randomBoundsInvalid"));
     }
-    const result = await window.antiAfk.start({
-      targets: selectedWindows,
-      profileId: activeProfile.id,
-      profileName: activeProfile.name,
-      actions,
-      interval: intervalConfig
-    });
-    notify(result.ok ? t("started") : result.message);
+    try {
+      const result = await window.antiAfk.start({
+        targets: selectedWindows,
+        profileId: activeProfile.id,
+        profileName: activeProfile.name,
+        actions,
+        interval: intervalConfig
+      });
+      notify(result.ok ? t("started") : result.message);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Не удалось запустить Anti-AFK");
+    }
   }
 
   const nav: { id: PageId; label: string; icon: typeof House }[] = [
@@ -517,19 +599,61 @@ export default function App() {
   function localizeStatus(message: string) {
     const statusKeys: Record<string, LocaleKey> = {
       "Действие выполнено": "statusActive",
+      "Подготовка управления": "statusPreparing",
+      "Ожидание выполнения": "statusWaiting",
+      "Выполняются действия Minecraft": "actions",
+      "Окно потеряло фокус или не удалось его активировать": "statusFocusLost",
       "Ожидаем фокус Minecraft — переключитесь в игру": "statusWaitingFocus",
-      "Запущено — ожидаем фокус Minecraft": "statusWaitingFocus",
       "Ожидание запуска": "statusIdle",
       "Не удалось выполнить действие": "statusError",
-      "Окно Minecraft больше недоступно — выберите его заново": "statusTargetLost",
+      "Окно Minecraft больше недоступно — ввод остановлен, выберите окно заново": "statusTargetLost",
       "Не удалось загрузить список плагинов": "statusPluginsFailed",
-      "Пауза": "paused",
-      "Работа продолжена": "working",
-      "Остановлено": "notRunning"
+      "Сессия приостановлена": "paused",
+      "Сессия остановлена": "notRunning",
+      "Windows отклонила ввод. Запустите Anti-AFK с теми же правами, что и Minecraft.": "statusElevation"
     };
+    if (message.startsWith("Выполняется: ")) {
+      const action = message.slice("Выполняется: ".length);
+      const actionKeys: Record<string, LocaleKey> = {
+        "Поворот камеры": "camera", "Прыжок": "jump", "Ходьба": "walk"
+      };
+      return t("statusExecuting", { action: t(actionKeys[action] ?? "actions") });
+    }
+    if (message.startsWith("Не удалось отправить ввод:")) {
+      return `${t("statusInputError")}: ${message.slice("Не удалось отправить ввод:".length).trim()}`;
+    }
+    if (message.startsWith("Не удалось отправить ввод в окно ")) {
+      return `${t("statusInputError")}: ${message.slice("Не удалось отправить ввод в окно ".length)}`;
+    }
+    if (message.startsWith("Не удалось выполнить цикл:")) {
+      return `${t("statusError")}: ${message.slice("Не удалось выполнить цикл:".length).trim()}`;
+    }
+    if (message.startsWith("Windows отклонила ввод для окна ")) return t("statusElevation");
+    if (message.startsWith("Окно недоступно: ")) {
+      return t("statusTargetPartial", {
+        window: message.slice("Окно недоступно: ".length).replace(/\. Остальные клиенты продолжают работу\.?$/, "")
+      });
+    }
+    if (message.startsWith("Окно Minecraft недоступно:")) return t("statusTargetLost");
+    if (message.startsWith("Окно потеряло фокус или не удалось активировать:")) {
+      return `${t("statusFocusLost")}: ${message.slice("Окно потеряло фокус или не удалось активировать:".length).trim()}`;
+    }
+    if (message.includes("окно потеряло фокус")) return t("statusFocusLost");
     const key = statusKeys[message];
     return key ? t(key) : message;
   }
+
+  let intervalIsValid = true;
+  const intervalMultiplier = unit === "seconds" ? 1000 : unit === "minutes" ? 60000 : 3600000;
+  try {
+    normalizeInterval(intervalMode === "fixed"
+      ? { mode: "fixed", intervalMs: Math.round(Number(interval) * intervalMultiplier) }
+      : { mode: "random", minMs: Math.round(Number(randomMin) * intervalMultiplier), maxMs: Math.round(Number(randomMax) * intervalMultiplier) });
+  } catch {
+    intervalIsValid = false;
+  }
+  const canStart = selectedWindows.length > 0 && actions.length > 0 && activeProfile !== null &&
+    profilesLoaded && intervalIsValid;
 
   function localizeUpdateMessage() {
     switch (update.status) {
@@ -560,15 +684,15 @@ export default function App() {
           </button>;
         })}</nav>
         <div className="sidebar-bottom">
-          <div className="sidebar-status"><span className={`status-dot ${status.running ? "on" : ""}`} /><span>{status.running ? (status.paused ? t("paused") : t("working")) : t("notRunning")}</span></div>
-          <div className="version">ANTI-AFK · v1.0.5.2</div>
+          <div className="sidebar-status"><span className={`status-dot ${status.running && status.lastActionAt !== null ? "on" : ""}`} /><span>{status.running ? (status.paused ? t("paused") : status.lastActionAt !== null ? t("working") : localizeStatus(status.message)) : t("notRunning")}</span></div>
+          <div className="version">ANTI-AFK · v1.0.6</div>
         </div>
       </aside>
 
       <main className="main">
         <header className="topbar">
           <div className="crumb">Anti-AFK <span>/</span> {nav.find(n => n.id === page)?.label}</div>
-          <div className="topbar-status"><span className={`status-dot ${status.running ? "on" : ""}`} />{status.running ? (status.paused ? t("paused") : t("working")) : t("ready")}</div>
+          <div className="topbar-status"><span className={`status-dot ${status.running && status.lastActionAt !== null ? "on" : ""}`} />{status.running ? (status.paused ? t("paused") : status.lastActionAt !== null ? t("working") : localizeStatus(status.message)) : t("ready")}</div>
         </header>
 
         {showUpdateBanner && <section className={`update-banner ${decliningUpdate ? "warning" : ""}`} aria-live="polite">
@@ -638,6 +762,10 @@ export default function App() {
                 <button className="button secondary small" onClick={() => void copyProfile()} disabled={!activeProfile}><Copy size={14}/>{t("copyProfile")}</button>
                 <button className="button danger small" onClick={() => void deleteProfile()} disabled={!activeProfile || (profileStore?.profiles.length ?? 0) <= 1}><Trash2 size={14}/>{t("deleteProfile")}</button>
               </div>
+              <div className="profile-buttons">
+                <button className="button secondary small" onClick={() => void importProfile()} disabled={status.running}><Upload size={14}/>{t("profileImport")}</button>
+                <button className="button secondary small" onClick={() => void exportProfile()} disabled={!activeProfile || status.running}><Download size={14}/>{t("profileExport")}</button>
+              </div>
             </div>
           </div>
 
@@ -648,6 +776,19 @@ export default function App() {
             <div className="window-options">
               {windows.map(gameWindow => {
                 const checked = selectedWindowIds.includes(gameWindow.id);
+                const targetStatus = status.targetStatuses?.find(target => target.id === gameWindow.id);
+                const targetLabel = !targetStatus ||
+                  (!status.running && targetStatus.state !== "unavailable" && targetStatus.state !== "error")
+                  ? t("windowFound")
+                  : targetStatus.state === "active"
+                    ? t("working")
+                    : targetStatus.state === "preparing"
+                      ? t("statusPreparing")
+                      : targetStatus.state === "waiting"
+                        ? t("statusWaiting")
+                        : targetStatus.state === "unfocused"
+                          ? t("statusFocusLost")
+                          : targetStatus.message ?? t("statusError");
                 return <label className={`window-option ${checked ? "selected" : ""}`} key={gameWindow.id}>
                   <input
                     type="checkbox"
@@ -655,10 +796,15 @@ export default function App() {
                     disabled={status.running || (!checked && selectedWindowIds.length >= MAX_MINECRAFT_WINDOWS)}
                     onChange={() => toggleWindowSelection(gameWindow.id)}
                   />
-                  <span><strong>{gameWindow.title}</strong><small>{gameWindow.processName} · PID {gameWindow.pid}</small></span>
+                  <span><strong>{gameWindow.title}</strong><small>{gameWindow.processName} · PID {gameWindow.pid}</small><small>{targetLabel}</small></span>
                 </label>;
               })}
               {!windows.length && <div className="window-empty">{t("noWindow")}</div>}
+              {status.targetStatuses?.filter(target =>
+                target.state === "unavailable" || target.state === "error"
+              ).map(target => <div className="window-empty" role="status" key={`runtime-${target.id}`}>
+                <strong>{target.title}</strong><span>{target.message ?? t("statusTargetLost")}</span>
+              </div>)}
             </div>
             <div className="window-foot"><span className={`status-dot ${selectedWindows.length ? "on" : ""}`}/>{t("selectedWindowCount", { count: selectedWindows.length })}<span className="muted">{t("javaBedrock")}</span></div>
           </div>
@@ -699,7 +845,7 @@ export default function App() {
               <div className="panel run-panel">
                 <div className="panel-head"><div><h2>{t("controls")}</h2><p>{localizeStatus(status.message)}</p></div><Activity size={18} className="muted-icon"/></div>
                 <div className="run-buttons">
-                  {!status.running ? <button className="button primary" onClick={start}><Play size={16} fill="currentColor"/>{t("start")}</button> :
+                  {!status.running ? <button className="button primary" onClick={start} disabled={!canStart}><Play size={16} fill="currentColor"/>{t("start")}</button> :
                     <button className="button secondary" onClick={() => window.antiAfk.pause()}><Pause size={16}/>{status.paused ? t("resume") : t("pause")}</button>}
                   <button className="button danger" onClick={() => window.antiAfk.stop()} disabled={!status.running}><Square size={15} fill="currentColor"/>{t("stop")}</button>
                 </div>
@@ -727,7 +873,11 @@ export default function App() {
         </section>}
 
         {page === "log" && <section className="page">
-          <div className="page-heading"><div><div className="eyebrow">{t("diagnostics")}</div><h1>{t("log")}</h1><p>{t("logsSubtitle")}</p></div><span className="counter">{logs.length} · {t("entries")}</span></div>
+          <div className="page-heading"><div><div className="eyebrow">{t("diagnostics")}</div><h1>{t("log")}</h1><p>{t("logsSubtitle")}</p></div>
+            <div className="profile-buttons"><span className="counter">{logs.length} · {t("entries")}</span>
+              {logs.length > 0 && <button className="button danger small" onClick={() => void clearActivityLog()}><Trash2 size={14}/>{t("clearLogs")}</button>}
+            </div>
+          </div>
           <div className="panel log-panel">
             {logs.length ? <div className="log-list">{logs.map((entry, index) => <article className={`log-entry log-${entry.level}`} key={`${entry.timestamp}-${index}`}>
               <span className="log-level">{entry.level === "error" ? t("levelError") : entry.level === "warning" ? t("levelWarning") : t("levelInfo")}</span>
@@ -740,6 +890,8 @@ export default function App() {
 
         {page === "stats" && <section className="page">
           <div className="page-heading"><div><div className="eyebrow">{t("diagnostics")}</div><h1>{t("statistics")}</h1><p>{t("statisticsSubtitle")}</p></div></div>
+          {(sessionHistory.length > 0 || status.sessionStats) &&
+            <StatisticsOverview history={sessionHistory} current={status.sessionStats} t={t}/>}
           {status.sessionStats && <SessionCard stats={status.sessionStats} t={t} current />}
           <div className="stats-list">
             {sessionHistory.map(session => <SessionCard key={session.id} stats={session} t={t} />)}
@@ -809,6 +961,23 @@ export default function App() {
           </div>
           <div className="panel settings-card">
             <div className="settings-section-head"><span className="settings-icon"><Clock3 size={18}/></span><div><h2>{t("overlaySettings")}</h2><p>{t("overlaySettingsSubtitle")}</p></div></div>
+            <div className="overlay-style-grid" role="group" aria-label={t("overlayStyle")}>
+              {([
+                ["glass", "overlayStyleGlass", "overlayStyleGlassDesc"],
+                ["minimal", "overlayStyleMinimal", "overlayStyleMinimalDesc"],
+                ["hud", "overlayStyleHud", "overlayStyleHudDesc"],
+                ["wide", "overlayStyleWide", "overlayStyleWideDesc"]
+              ] as [OverlayStyleId, LocaleKey, LocaleKey][]).map(([id, name, description]) =>
+                <button key={id} type="button" className={`overlay-style-choice ${overlayStyle === id ? "selected" : ""}`}
+                  aria-pressed={overlayStyle === id} onClick={() => applySetting(overlayStyle, id, setOverlayStyle)}>
+                  <span className={`overlay-style-preview preview-${id}`} aria-hidden="true">
+                    <i className="preview-dot"/><b>04:20</b><i className="preview-line"/>
+                  </span>
+                  <strong>{t(name)}</strong>
+                  <small>{t(description)}</small>
+                </button>
+              )}
+            </div>
             <label className="overlay-setting-row"><span>{t("overlayOpacity")}: {overlayOpacity}%</span><input type="range" min="35" max="100" value={overlayOpacity} onChange={event => setOverlayOpacity(Number(event.target.value))}/></label>
             <label className="overlay-setting-row"><span>{t("overlaySize")}</span><select value={overlaySize} onChange={event => setOverlaySize(event.target.value as "compact" | "normal" | "large")}>
               <option value="compact">{t("overlayCompact")}</option><option value="normal">{t("overlayNormal")}</option><option value="large">{t("overlayLarge")}</option>
@@ -877,7 +1046,7 @@ export default function App() {
 
         {page === "about" && <section className="page">
           <div className="page-heading"><div><div className="eyebrow">{t("application")}</div><h1>{t("about")}</h1><p>{t("aboutSubtitle")}</p></div></div>
-          <div className="panel about-hero"><img className="about-logo" src={logo} alt="Anti-AFK" /><div><h2>Anti-AFK</h2><p>{t("appSummary")}</p><span className="version-tag">v1.0.5.2</span></div></div>
+          <div className="panel about-hero"><img className="about-logo" src={logo} alt="Anti-AFK" /><div><h2>Anti-AFK</h2><p>{t("appSummary")}</p><span className="version-tag">v1.0.6</span></div></div>
           <div className="panel update-panel"><div className="panel-head"><div><h2>{t("updates")}</h2><p>{localizeUpdateMessage()}</p></div><Download size={19} className="muted-icon"/></div>
             {update.version && <div className="available-version">{t("availableVersion")}: <strong>{update.version}</strong></div>}
             <div className="update-actions"><button className="button secondary" onClick={() => window.antiAfk.checkUpdates()} disabled={update.status === "checking" || update.status === "downloading"}><RefreshCw size={15}/>{t("checkUpdates")}</button>

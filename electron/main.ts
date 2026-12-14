@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, globalShortcut, shell, screen, Menu, Tray } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, globalShortcut, shell, screen, Menu, Tray } from "electron";
 import { autoUpdater } from "electron-updater";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -7,13 +7,19 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import {
   chooseIntervalMs,
+  exportProfile,
+  importProfile,
+  MIN_INTERVAL_MS,
   MAX_MINECRAFT_WINDOWS,
   migrateLegacyProfile,
   normalizeInterval,
   normalizeMinecraftTargets,
+  recordActionFailure,
+  recordCompletedCycle,
+  recordSuccessfulActions,
   validateProfile
 } from "./domain";
-import type { ActionName, AppSettings, IntervalConfig, MinecraftWindow, Profile, ProfileStore, RuntimeStatus, SessionStats, StartConfig } from "./shared";
+import type { ActionName, AppSettings, IntervalConfig, MinecraftWindow, Profile, ProfileStore, RuntimeStatus, SessionStats, StartConfig, TargetRuntimeStatus } from "./shared";
 
 const execFileAsync = promisify(execFile);
 let mainWindow: BrowserWindow | null = null;
@@ -42,6 +48,7 @@ let profilesPath = "";
 let sessionsPath = "";
 let cycleInFlight = false;
 let runtimeGeneration = 0;
+let activeActionCancelPath: string | null = null;
 let isQuitting = false;
 type UpdateStatus = "idle" | "checking" | "available" | "latest" | "downloading" | "downloaded" | "error";
 type UpdateState = { status: UpdateStatus; message: string; version?: string };
@@ -102,14 +109,37 @@ function validateProfileStore(value: unknown): ProfileStore {
 function validateSession(value: unknown): SessionStats {
   if (!value || typeof value !== "object") throw new Error("Запись сессии имеет неверный формат");
   const session = value as Record<string, unknown>;
-  const counts = session.actionCounts as Record<string, unknown> | null;
+  const actionCounts = validateActionCounts(session.actionCounts);
+  if (session.clientStats !== undefined && !Array.isArray(session.clientStats)) {
+    throw new Error("Статистика клиентов имеет неверный формат");
+  }
+  const clientStats = (session.clientStats ?? []).map(value => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new Error("Статистика клиента имеет неверный формат");
+    }
+    const client = value as Record<string, unknown>;
+    if (typeof client.targetId !== "string" || !Number.isSafeInteger(client.clientNumber) ||
+      Number(client.clientNumber) < 1 ||
+      !Number.isSafeInteger(client.errors) || Number(client.errors) < 0 ||
+      (client.lastActionAt !== undefined &&
+        (!Number.isSafeInteger(client.lastActionAt) || Number(client.lastActionAt) < 0))) {
+      throw new Error("Статистика клиента не прошла проверку");
+    }
+    const clientStatsEntry = {
+      targetId: client.targetId,
+      clientNumber: Number(client.clientNumber),
+      actionCounts: validateActionCounts(client.actionCounts),
+      errors: Number(client.errors)
+    };
+    return client.lastActionAt === undefined
+      ? clientStatsEntry
+      : { ...clientStatsEntry, lastActionAt: Number(client.lastActionAt) };
+  });
   if (typeof session.id !== "string" || typeof session.profileName !== "string" ||
     !Number.isSafeInteger(session.startedAt) ||
     (session.endedAt !== null && !Number.isSafeInteger(session.endedAt)) ||
     !Number.isSafeInteger(session.cycles) || Number(session.cycles) < 0 ||
-    !Number.isSafeInteger(session.errors) || Number(session.errors) < 0 ||
-    !counts || !["camera", "jump", "walk"].every(action =>
-      Number.isSafeInteger(counts[action]) && Number(counts[action]) >= 0)) {
+    !Number.isSafeInteger(session.errors) || Number(session.errors) < 0) {
     throw new Error("Запись сессии не прошла проверку");
   }
   return {
@@ -118,12 +148,25 @@ function validateSession(value: unknown): SessionStats {
     startedAt: Number(session.startedAt),
     endedAt: session.endedAt === null ? null : Number(session.endedAt),
     cycles: Number(session.cycles),
-    actionCounts: {
-      camera: Number(counts.camera),
-      jump: Number(counts.jump),
-      walk: Number(counts.walk)
-    },
-    errors: Number(session.errors)
+    actionCounts,
+    errors: Number(session.errors),
+    clientStats
+  };
+}
+
+function validateActionCounts(value: unknown): SessionStats["actionCounts"] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Счётчики действий имеют неверный формат");
+  }
+  const counts = value as Record<string, unknown>;
+  if (!["camera", "jump", "walk"].every(action =>
+    Number.isSafeInteger(counts[action]) && Number(counts[action]) >= 0)) {
+    throw new Error("Счётчики действий не прошли проверку");
+  }
+  return {
+    camera: Number(counts.camera),
+    jump: Number(counts.jump),
+    walk: Number(counts.walk)
   };
 }
 
@@ -203,7 +246,8 @@ function refreshInactiveConfig() {
     return;
   }
   const configChanged = !activeConfig ||
-    JSON.stringify(activeConfig.targets.map(target => target.id)) !== JSON.stringify(validTargets.map(target => target.id)) ||
+    JSON.stringify(activeConfig.targets.map(target => `${target.id}:${target.hwnd}`)) !==
+      JSON.stringify(validTargets.map(target => `${target.id}:${target.hwnd}`)) ||
     activeConfig.profileId !== profile.id || activeConfig.profileName !== profile.name ||
     JSON.stringify(activeConfig.actions) !== JSON.stringify(profile.actions) ||
     JSON.stringify(activeConfig.interval) !== JSON.stringify(profile.interval);
@@ -222,8 +266,17 @@ function updateSessionStats(update: (current: SessionStats) => SessionStats) {
   runtime.sessionStats = update(runtime.sessionStats);
 }
 
-function recordSessionError() {
-  updateSessionStats(current => ({ ...current, errors: current.errors + 1 }));
+function cancelInFlightAction() {
+  if (!activeActionCancelPath) return;
+  try {
+    fs.writeFileSync(activeActionCancelPath, "cancel", "utf8");
+  } catch (error) {
+    writeLog("error", `Не удалось отменить текущее действие: ${getErrorMessage(error)}`);
+  }
+}
+
+function recordSessionError(targetId?: string) {
+  updateSessionStats(current => recordActionFailure(current, targetId));
 }
 
 function archiveActiveSession() {
@@ -239,24 +292,42 @@ function archiveActiveSession() {
   }
 }
 
-function handleTargetLost() {
+function handleTargetsUnavailable(targets: MinecraftWindow[]) {
+  if (!activeConfig || !targets.length) return;
+  const unavailableIds = new Set(targets.map(target => target.id));
+  const remainingTargets = activeConfig.targets.filter(target => !unavailableIds.has(target.id));
+  const names = targets.map(target => target.title).join(", ");
+  for (const target of targets) recordSessionError(target.id);
+  runtime.targetStatuses = (runtime.targetStatuses ?? []).map(status =>
+    unavailableIds.has(status.id)
+      ? { ...status, state: "unavailable", message: "Окно закрыто или заменено" }
+      : status);
   runtimeGeneration += 1;
   if (timer) clearTimeout(timer);
   timer = null;
-  activeConfig = null;
-  archiveActiveSession();
-  runtime = {
-    ...runtime,
-    running: false,
-    paused: false,
-    message: "Одно из окон Minecraft больше недоступно — остановите и выберите окна заново",
-    nextActionAt: null,
-    sessionStats: null
-  };
-  closeOverlayWindow();
+  if (activeActionCancelPath) cancelInFlightAction();
+  if (remainingTargets.length) {
+    activeConfig = { ...activeConfig, targets: remainingTargets };
+    runtime.message = `Окно недоступно: ${names}. Остальные клиенты продолжают работу`;
+  } else {
+    activeConfig = null;
+    archiveActiveSession();
+    runtime = {
+      ...runtime,
+      running: false,
+      paused: false,
+      message: `Окно Minecraft недоступно: ${names}; ввод остановлен`,
+      nextActionAt: null,
+      sessionStats: null
+    };
+    closeOverlayWindow();
+  }
   publishStatus();
   updateTrayMenu();
-  writeLog("warning", "Одно из выбранных окон Minecraft закрыто; выберите доступные окна и запустите новую сессию");
+  writeLog("warning", `Недоступны окна Minecraft с PID ${targets.map(target => target.pid).join(", ")}; сессия обновлена`);
+  if (remainingTargets.length && !runtime.paused && !cycleInFlight) {
+    queueRuntimeCycle(0, runtimeGeneration);
+  }
 }
 
 function getTrayLabels() {
@@ -313,12 +384,27 @@ function scheduleWindowScan() {
   const scanInterval = appSettings.lowResourceMode && mainWindow && !mainWindow.isVisible() ? 15000 : 5000;
   windowScanTimer = setInterval(() => {
     void detectMinecraftWindows(false).then(windows => {
+      const previousWindows = knownMinecraftWindows;
+      const newlyDetected = windows.filter(window =>
+        !previousWindows.some(previous => previous.id === window.id && previous.hwnd === window.hwnd));
+      const noLongerDetected = previousWindows.filter(previous =>
+        !windows.some(window => window.id === previous.id && window.hwnd === previous.hwnd));
       knownMinecraftWindows = windows;
+      for (const window of newlyDetected) {
+        writeLog("info", `Обнаружено окно Minecraft (PID ${window.pid})`);
+      }
+      const selectedIds = new Set((activeConfig?.targets ?? []).map(target => target.id));
       mainWindow?.webContents.send("minecraft:windows-changed", windows);
       refreshInactiveConfig();
-      if (runtime.running && activeConfig &&
-        activeConfig.targets.some(target => !windows.some(window => window.pid === target.pid))) {
-        handleTargetLost();
+      if (runtime.running && activeConfig) {
+        const unavailable = activeConfig.targets.filter(target => !windows.some(window =>
+          window.pid === target.pid && window.hwnd === target.hwnd));
+        if (unavailable.length) handleTargetsUnavailable(unavailable);
+      }
+      for (const window of noLongerDetected) {
+        if (!selectedIds.has(window.id)) {
+          writeLog("warning", `Окно Minecraft больше не обнаружено (PID ${window.pid})`);
+        }
       }
     }).catch(error => {
       writeLog("error", `Не удалось обновить список окон Minecraft: ${getErrorMessage(error)}`);
@@ -354,6 +440,12 @@ function readLogs(): AppLogEntry[] {
     .slice(-500)
     .map(line => JSON.parse(line) as AppLogEntry)
     .reverse();
+}
+
+function clearLogs() {
+  if (!logPath) throw new Error("Путь к журналу ещё не инициализирован");
+  fs.mkdirSync(path.dirname(logPath), { recursive: true });
+  fs.writeFileSync(logPath, "", "utf8");
 }
 
 function publishStatus() {
@@ -536,15 +628,39 @@ function createWindow() {
 }
 
 function getOverlayDimensions() {
-  if (appSettings.overlaySize === "compact") return { width: 240, height: 124 };
-  if (appSettings.overlaySize === "large") return { width: 320, height: 140 };
+  const size = appSettings.overlaySize ?? "normal";
+  const style = appSettings.overlayStyle ?? "glass";
+  if (style === "wide") {
+    if (size === "compact") return { width: 330, height: 116 };
+    if (size === "large") return { width: 450, height: 138 };
+    return { width: 390, height: 126 };
+  }
+  if (style === "hud") {
+    if (size === "compact") return { width: 260, height: 136 };
+    if (size === "large") return { width: 340, height: 164 };
+    return { width: 300, height: 150 };
+  }
+  if (style === "minimal") {
+    if (size === "compact") return { width: 240, height: 116 };
+    if (size === "large") return { width: 320, height: 138 };
+    return { width: 280, height: 126 };
+  }
+  if (size === "compact") return { width: 240, height: 124 };
+  if (size === "large") return { width: 320, height: 140 };
   return { width: 270, height: 126 };
 }
 
 function publishOverlaySettings() {
   if (!overlayWindow) return;
   const { width, height } = getOverlayDimensions();
+  const display = screen.getDisplayMatching(overlayWindow.getBounds());
+  const { x: workX, y: workY, width: workWidth, height: workHeight } = display.workArea;
+  const [currentX, currentY] = overlayWindow.getPosition();
   overlayWindow.setSize(width, height);
+  overlayWindow.setPosition(
+    Math.max(workX, Math.min(currentX, workX + workWidth - width)),
+    Math.max(workY, Math.min(currentY, workY + workHeight - height))
+  );
   overlayWindow.webContents.send("settings:updated", appSettings);
 }
 
@@ -626,19 +742,33 @@ async function detectMinecraftWindows(logResult = true) {
           title = $_.MainWindowTitle
           processName = $_.ProcessName
           pid = $_.Id
+          hwnd = "$($_.MainWindowHandle.ToInt64())"
         }
       }
     ConvertTo-Json -InputObject @($items) -Compress
   `;
   const output = await runPowerShell(script);
   if (!output) return [];
-  const parsed = JSON.parse(output);
-  const windows = (Array.isArray(parsed) ? parsed : [parsed]).filter((x: any) =>
-    /java|minecraft/i.test(String(x.processName)) ||
-    (/windowsstore/i.test(String(x.processName)) && /minecraft/i.test(String(x.title)))
-  );
+  const parsed: unknown = JSON.parse(output);
+  const windows = (Array.isArray(parsed) ? parsed : [parsed]).filter((value): value is MinecraftWindow => {
+    if (!value || typeof value !== "object") return false;
+    const item = value as Record<string, unknown>;
+    return typeof item.pid === "number" && Number.isInteger(item.pid) && item.pid > 0 &&
+      item.id === String(item.pid) && typeof item.title === "string" && item.title.length > 0 &&
+      typeof item.processName === "string" && typeof item.hwnd === "string" &&
+      /^[1-9]\d*$/.test(item.hwnd) &&
+      (/java|minecraft/i.test(item.processName) ||
+        (/windowsstore/i.test(item.processName) && /minecraft/i.test(item.title)));
+  });
   if (logResult) writeLog("info", `Обнаружено окон Minecraft: ${windows.length}`);
   return windows;
+}
+
+function redactWindowTitles(message: string, targets: MinecraftWindow[]) {
+  return targets.reduce(
+    (result, target) => result.split(target.title).join(`PID ${target.pid}`),
+    message
+  );
 }
 
 async function performActions(): Promise<ActionAttempt> {
@@ -669,16 +799,34 @@ async function performActions(): Promise<ActionAttempt> {
 
   const actionLines: string[] = [];
   if (actions.includes("jump")) {
-    actionLines.push(`if (![AntiAfkNative]::SendKey([UInt32]$targetPid, [UInt16]0x20, $false)) { throw 'FOCUS' }; Start-Sleep -Milliseconds 100; [void][AntiAfkNative]::SendKey([UInt32]$targetPid, [UInt16]0x20, $true)`);
+    actionLines.push(`if (Test-Cancelled) { throw 'CANCELLED' }; if (![AntiAfkNative]::IsWindowForProcess($targetHwnd, [UInt32]$target.pid)) { throw 'MISSING' }; try { if (![AntiAfkNative]::SendKey($targetHwnd, [UInt32]$target.pid, [UInt16]0x20, $false)) { throw 'FOCUS' }; Start-Sleep -Milliseconds 100 } finally { [void][AntiAfkNative]::SendKey($targetHwnd, [UInt32]$target.pid, [UInt16]0x20, $true) }`);
   }
   if (actions.includes("walk")) {
-    actionLines.push(`if (![AntiAfkNative]::SendKey([UInt32]$targetPid, [UInt16]0x57, $false)) { throw 'FOCUS' }; Start-Sleep -Milliseconds 300; [void][AntiAfkNative]::SendKey([UInt32]$targetPid, [UInt16]0x57, $true)`);
+    actionLines.push(`if (Test-Cancelled) { throw 'CANCELLED' }; if (![AntiAfkNative]::IsWindowForProcess($targetHwnd, [UInt32]$target.pid)) { throw 'MISSING' }; try { if (![AntiAfkNative]::SendKey($targetHwnd, [UInt32]$target.pid, [UInt16]0x57, $false)) { throw 'FOCUS' }; Start-Sleep -Milliseconds 300 } finally { [void][AntiAfkNative]::SendKey($targetHwnd, [UInt32]$target.pid, [UInt16]0x57, $true) }`);
   }
   if (actions.includes("camera")) {
-    actionLines.push(`if (![AntiAfkNative]::MoveMouse([UInt32]$targetPid, 14, 0)) { throw 'FOCUS' }; Start-Sleep -Milliseconds 60; if (![AntiAfkNative]::MoveMouse([UInt32]$targetPid, -14, 0)) { throw 'FOCUS' }`);
+    actionLines.push(`if (Test-Cancelled) { throw 'CANCELLED' }; if (![AntiAfkNative]::IsWindowForProcess($targetHwnd, [UInt32]$target.pid)) { throw 'MISSING' }; if (![AntiAfkNative]::MoveMouse($targetHwnd, [UInt32]$target.pid, 14, 0)) { throw 'FOCUS' }; Start-Sleep -Milliseconds 60; if (Test-Cancelled) { throw 'CANCELLED' }; if (![AntiAfkNative]::MoveMouse($targetHwnd, [UInt32]$target.pid, -14, 0)) { throw 'FOCUS' }`);
   }
 
-  const targetPids = targets.map(target => target.pid).join(", ");
+  const actionCancelPath = path.join(app.getPath("temp"), `anti-afk-${actionGeneration}-${randomUUID()}.cancel`);
+  const escapedCancelPath = actionCancelPath.replace(/'/g, "''");
+  const targetEntries = targets.map(target =>
+    `[PSCustomObject]@{ pid = [UInt32]${target.pid}; hwnd = [Int64]${target.hwnd} }`
+  ).join(", ");
+  const actionLabels: Record<ActionName, string> = {
+    camera: "Поворот камеры",
+    jump: "Прыжок",
+    walk: "Ходьба"
+  };
+  runtime.message = actions.length === 1
+    ? `Выполняется: ${actionLabels[actions[0]]}`
+    : "Выполняются действия Minecraft";
+  runtime.targetStatuses = (runtime.targetStatuses ?? []).map(status =>
+    targets.some(target => target.id === status.id)
+      ? { ...status, state: "preparing", message: undefined }
+      : status);
+  publishStatus();
+  activeActionCancelPath = actionCancelPath;
   const script = `
     Add-Type -TypeDefinition @'
     using System;
@@ -687,6 +835,7 @@ async function performActions(): Promise<ActionAttempt> {
     public static class AntiAfkNative {
       [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
       [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+      [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hWnd);
       [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
       [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int command);
       [DllImport("user32.dll", SetLastError=true)] private static extern uint SendInput(uint count, INPUT[] inputs, int size);
@@ -701,23 +850,31 @@ async function performActions(): Promise<ActionAttempt> {
       [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT {
         public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public UIntPtr dwExtraInfo;
       }
-      public static bool IsForeground(uint expectedPid) {
+      public static bool IsWindowForProcess(IntPtr hWnd, uint expectedPid) {
+        if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
+        uint windowPid;
+        GetWindowThreadProcessId(hWnd, out windowPid);
+        return windowPid == expectedPid;
+      }
+      public static bool IsForeground(IntPtr hWnd, uint expectedPid) {
+        if (GetForegroundWindow() != hWnd) return false;
         uint foregroundPid;
-        GetWindowThreadProcessId(GetForegroundWindow(), out foregroundPid);
+        GetWindowThreadProcessId(hWnd, out foregroundPid);
         return foregroundPid == expectedPid;
       }
       public static bool FocusWindow(IntPtr hWnd, uint expectedPid) {
-        if (hWnd == IntPtr.Zero) return false;
-        if (IsForeground(expectedPid)) return true;
+        if (!IsWindowForProcess(hWnd, expectedPid)) return false;
+        if (IsForeground(hWnd, expectedPid)) return true;
         ShowWindow(hWnd, 9);
-        return SetForegroundWindow(hWnd);
+        SetForegroundWindow(hWnd);
+        return IsForeground(hWnd, expectedPid);
       }
       private static void Send(INPUT input) {
         if (SendInput(1, new INPUT[] { input }, Marshal.SizeOf(typeof(INPUT))) != 1)
           throw new Win32Exception(Marshal.GetLastWin32Error());
       }
-      public static bool SendKey(uint pid, ushort key, bool keyUp) {
-        if (!keyUp && !IsForeground(pid)) return false;
+      public static bool SendKey(IntPtr hWnd, uint pid, ushort key, bool keyUp) {
+        if (!keyUp && !IsForeground(hWnd, pid)) return false;
         INPUT input = new INPUT();
         input.type = 1;
         input.data.keyboard.wVk = key;
@@ -725,8 +882,8 @@ async function performActions(): Promise<ActionAttempt> {
         Send(input);
         return true;
       }
-      public static bool MoveMouse(uint pid, int dx, int dy) {
-        if (!IsForeground(pid)) return false;
+      public static bool MoveMouse(IntPtr hWnd, uint pid, int dx, int dy) {
+        if (!IsForeground(hWnd, pid)) return false;
         INPUT input = new INPUT();
         input.type = 0;
         input.data.mouse.dx = dx;
@@ -737,19 +894,35 @@ async function performActions(): Promise<ActionAttempt> {
       }
     }
 '@
+    $cancelPath = '${escapedCancelPath}'
+    function Test-Cancelled { return Test-Path -LiteralPath $cancelPath }
     $results = New-Object System.Collections.Generic.List[object]
-    foreach ($targetPid in @(${targetPids})) {
+    foreach ($target in @(${targetEntries})) {
+      $targetPid = [UInt32]$target.pid
+      $targetHwnd = [IntPtr][Int64]$target.hwnd
+      if (Test-Cancelled) {
+        $results.Add([PSCustomObject]@{ pid = $targetPid; status = 'cancelled' })
+        continue
+      }
       $targetProcess = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
       if (!$targetProcess -or $targetProcess.ProcessName -notmatch 'java|Minecraft|WindowsStore') {
         $results.Add([PSCustomObject]@{ pid = $targetPid; status = 'missing' })
         continue
       }
-      if (![AntiAfkNative]::FocusWindow($targetProcess.MainWindowHandle, [UInt32]$targetPid)) {
+      if (![AntiAfkNative]::IsWindowForProcess($targetHwnd, $targetPid)) {
+        $results.Add([PSCustomObject]@{ pid = $targetPid; status = 'missing' })
+        continue
+      }
+      if (![AntiAfkNative]::FocusWindow($targetHwnd, $targetPid)) {
         $results.Add([PSCustomObject]@{ pid = $targetPid; status = 'unfocused' })
         continue
       }
       Start-Sleep -Milliseconds 100
-      if (![AntiAfkNative]::IsForeground([UInt32]$targetPid)) {
+      if (Test-Cancelled) {
+        $results.Add([PSCustomObject]@{ pid = $targetPid; status = 'cancelled' })
+        continue
+      }
+      if (![AntiAfkNative]::IsForeground($targetHwnd, $targetPid)) {
         $results.Add([PSCustomObject]@{ pid = $targetPid; status = 'unfocused' })
         continue
       }
@@ -757,14 +930,21 @@ async function performActions(): Promise<ActionAttempt> {
         ${actionLines.join("; ")}
         $results.Add([PSCustomObject]@{ pid = $targetPid; status = 'performed' })
       } catch {
-        $actionStatus = if ($_.Exception.Message -match 'FOCUS') { 'unfocused' } else { 'error' }
-        $results.Add([PSCustomObject]@{ pid = $targetPid; status = $actionStatus; message = $_.Exception.Message })
+        $actionMessage = $_.Exception.Message
+        $actionStatus = if ($actionMessage -match 'CANCELLED') { 'cancelled' }
+          elseif ($actionMessage -match 'MISSING' -or
+            ![AntiAfkNative]::IsWindowForProcess($targetHwnd, $targetPid)) { 'missing' }
+          elseif ($actionMessage -match 'FOCUS') { 'unfocused' }
+          else { 'error' }
+        $results.Add([PSCustomObject]@{ pid = $targetPid; status = $actionStatus; message = $actionMessage })
       }
     }
     ConvertTo-Json -InputObject $results.ToArray() -Compress
   `;
   let result: ActionAttempt = "performed";
   let performedTargets = 0;
+  const unfocusedTargets: string[] = [];
+  const unfocusedPids: number[] = [];
   try {
     const output = await runPowerShell(script);
     const parsed = JSON.parse(output);
@@ -774,55 +954,137 @@ async function performActions(): Promise<ActionAttempt> {
     }
     if (actionGeneration !== runtimeGeneration || !runtime.running || runtime.paused) return "inactive";
     let targetError: Error | null = null;
+    const unavailableTargets: MinecraftWindow[] = [];
+    const successfulTargetIds: string[] = [];
     for (const outcome of outcomes) {
+      const target = targets.find(item => item.pid === Number(outcome.pid));
       if (outcome.status === "performed") {
         performedTargets += 1;
-        runtime.lastActionAt = Date.now();
-        updateSessionStats(current => {
-          const actionCounts = { ...current.actionCounts };
-          for (const action of actions) actionCounts[action] += 1;
-          return { ...current, cycles: current.cycles + 1, actionCounts };
-        });
+        if (target) {
+          successfulTargetIds.push(target.id);
+          runtime.targetStatuses = (runtime.targetStatuses ?? []).map(status =>
+            status.id === target.id ? { ...status, state: "active", message: undefined } : status);
+          const completedAt = Date.now();
+          updateSessionStats(current => recordSuccessfulActions(current, target.id, actions, completedAt));
+          runtime.lastActionAt = completedAt;
+        }
       } else if (outcome.status === "unfocused") {
         result = "unfocused";
+        const targetName = target ? target.title : `PID ${String(outcome.pid)}`;
+        unfocusedTargets.push(targetName);
+        if (target) unfocusedPids.push(target.pid);
+        if (target) recordSessionError(target.id);
+        if (target) {
+          runtime.targetStatuses = (runtime.targetStatuses ?? []).map(status =>
+            status.id === target.id
+              ? { ...status, state: "unfocused", message: "Не удалось активировать окно" }
+              : status);
+        }
       } else {
+        const targetName = target ? `«${target.title}»` : `PID ${String(outcome.pid)}`;
+        const detail = String(outcome.message ?? "неизвестная ошибка");
         const message = outcome.status === "missing"
-          ? "Одно из выбранных окон Minecraft больше недоступно"
-          : `Не удалось выполнить действие в окне Minecraft: ${String(outcome.message ?? "неизвестная ошибка")}`;
-        targetError = Object.assign(new Error(message), { code: 4 });
+          ? `Окно ${targetName} закрыто или заменено; отправка ввода остановлена`
+          : /access is denied|доступ запрещён|отказано в доступе/i.test(detail)
+            ? `Windows отклонила ввод для окна ${targetName}. Запустите Anti-AFK с теми же правами, что и Minecraft.`
+            : `Не удалось отправить ввод в окно ${targetName}: ${detail}`;
+        if (outcome.status === "missing" && target) unavailableTargets.push(target);
+        if (outcome.status !== "missing" && target) recordSessionError(target.id);
+        if (target) {
+          runtime.targetStatuses = (runtime.targetStatuses ?? []).map(status =>
+            status.id === target.id
+              ? {
+                ...status,
+                state: outcome.status === "missing" ? "unavailable" : "error",
+                message
+              }
+              : status);
+        }
+        targetError = Object.assign(new Error(message), {
+          code: 4,
+          targetLost: outcome.status === "missing",
+          targetId: target?.id,
+          countedError: outcome.status !== "missing"
+        });
       }
     }
-    if (targetError) throw targetError;
+    if (performedTargets > 0) {
+      updateSessionStats(recordCompletedCycle);
+    }
+    if (unavailableTargets.length) {
+      handleTargetsUnavailable(unavailableTargets);
+      if (targetError && !("targetLost" in targetError && targetError.targetLost)) {
+        runtime.message = targetError.message;
+        writeLog("error", redactWindowTitles(targetError.message, targets));
+        publishStatus();
+      }
+      return "inactive";
+    }
+    if (targetError) {
+      if (!performedTargets) throw targetError;
+      runtime.message = targetError.message;
+      if (Date.now() - lastActionErrorAt > 30000) {
+        writeLog("error", redactWindowTitles(targetError.message, targets));
+        lastActionErrorAt = Date.now();
+      }
+      result = "performed";
+    }
     if (result === "unfocused") {
-      runtime.message = performedTargets
-        ? `Действия выполнены в ${performedTargets} из ${targets.length} окон; повторим для остальных позже`
-        : "Ожидаем доступ к выбранным окнам Minecraft";
+      const focusMessage = performedTargets
+        ? `Действие выполнено в ${performedTargets} из ${targets.length} окон; окно потеряло фокус: ${unfocusedTargets.join(", ")}`
+        : `Окно потеряло фокус или не удалось активировать: ${unfocusedTargets.join(", ")}`;
+      runtime.message = targetError && performedTargets
+        ? `${targetError.message}; ${focusMessage}`
+        : focusMessage;
       if (Date.now() - lastFocusWarningAt > 30000) {
-        writeLog("warning", "Не удалось переключить фокус на одно из выбранных окон Minecraft; повторим попытку автоматически");
+        writeLog("warning", `Не удалось активировать окна Minecraft с PID ${unfocusedPids.join(", ")}`);
         lastFocusWarningAt = Date.now();
       }
       if (performedTargets) result = "performed";
+    } else if (targetError) {
+      runtime.message = `${targetError.message}; действие выполнено в ${performedTargets} из ${targets.length} окон`;
     } else {
-      runtime.message = "Действия выполнены для выбранных окон";
+      runtime.message = "Действие выполнено";
       lastFocusWarningAt = 0;
       lastActionErrorAt = 0;
-      writeLog("info", `Выполнены действия в ${targets.length} окнах Minecraft: ${actions.join(", ")}`);
     }
-  } catch (error: any) {
+    if (successfulTargetIds.length) {
+      const clientNumbers = (runtime.sessionStats?.clientStats ?? [])
+        .filter(client => successfulTargetIds.includes(client.targetId))
+        .map(client => client.clientNumber);
+      writeLog(
+        "info",
+        `Ввод отправлен для клиентов ${clientNumbers.join(", ")}: ${actions.join(", ")} (${successfulTargetIds.length}/${targets.length})`
+      );
+    }
+  } catch (error) {
     if (actionGeneration !== runtimeGeneration || !runtime.running || runtime.paused) return "inactive";
-    if (error?.code === 3) {
+    const errorCode = error && typeof error === "object" && "code" in error ? error.code : undefined;
+    const errorTargetId = error && typeof error === "object" && "targetId" in error &&
+      typeof error.targetId === "string" ? error.targetId : undefined;
+    const alreadyCounted = error && typeof error === "object" && "countedError" in error &&
+      error.countedError === true;
+    if (errorCode === 3) {
       runtime.message = "Ожидаем доступ к выбранным окнам Minecraft";
       result = "unfocused";
     } else {
-      runtime.message = error?.code === 4
+      runtime.message = errorCode === 4 && error instanceof Error
         ? error.message
-        : "Не удалось выполнить действие";
-      recordSessionError();
+        : `Не удалось отправить ввод: ${getErrorMessage(error)}`;
+      if (!alreadyCounted) recordSessionError(errorTargetId);
       if (Date.now() - lastActionErrorAt > 30000) {
-        writeLog("error", `Не удалось выполнить действия во всех окнах: ${getErrorMessage(error)}`);
+        const safeMessage = redactWindowTitles(getErrorMessage(error), targets);
+        writeLog("error", `Не удалось отправить ввод: ${safeMessage}`);
         lastActionErrorAt = Date.now();
       }
       result = "error";
+    }
+  } finally {
+    if (activeActionCancelPath === actionCancelPath) activeActionCancelPath = null;
+    try {
+      fs.rmSync(actionCancelPath, { force: true });
+    } catch (error) {
+      writeLog("warning", `Не удалось удалить временный маркер отмены действия: ${getErrorMessage(error)}`);
     }
   }
   publishStatus();
@@ -830,6 +1092,7 @@ async function performActions(): Promise<ActionAttempt> {
 }
 
 function stopRuntime() {
+  cancelInFlightAction();
   if (timer) clearTimeout(timer);
   timer = null;
   runtimeGeneration += 1;
@@ -839,7 +1102,7 @@ function stopRuntime() {
     ...runtime,
     running: false,
     paused: false,
-    message: "Остановлено",
+    message: "Сессия остановлена",
     nextActionAt: null,
     sessionStats: null
   };
@@ -853,6 +1116,9 @@ function queueRuntimeCycle(delayMs: number, generation: number) {
   if (!runtime.running || runtime.paused || cycleInFlight || generation !== runtimeGeneration) return;
   runtime.nextActionAt = Date.now() + delayMs;
   runtime.intervalMs = delayMs;
+  runtime.message = "Ожидание выполнения";
+  runtime.targetStatuses = (runtime.targetStatuses ?? []).map(status =>
+    status.state === "active" ? { ...status, state: "waiting" } : status);
   timer = setTimeout(() => {
     timer = null;
     void runRuntimeCycle(generation);
@@ -868,7 +1134,8 @@ async function runRuntimeCycle(generation: number) {
   try {
     attempt = await performActions();
   } catch (error) {
-    runtime.message = "Не удалось выполнить действие";
+    if (generation !== runtimeGeneration || !runtime.running || runtime.paused) return;
+    runtime.message = `Не удалось выполнить цикл: ${getErrorMessage(error)}`;
     recordSessionError();
     if (Date.now() - lastActionErrorAt > 30000) {
       writeLog("error", `Ошибка цикла действий: ${getErrorMessage(error)}`);
@@ -878,10 +1145,14 @@ async function runRuntimeCycle(generation: number) {
   } finally {
     cycleInFlight = false;
   }
-  if (generation !== runtimeGeneration || !runtime.running || runtime.paused || !activeConfig) return;
+  if (!runtime.running || runtime.paused || !activeConfig) return;
+  if (generation !== runtimeGeneration) {
+    queueRuntimeCycle(0, runtimeGeneration);
+    return;
+  }
   const delay = attempt === "performed"
     ? chooseIntervalMs(activeConfig.interval)
-    : attempt === "unfocused" ? 2000 : 5000;
+    : MIN_INTERVAL_MS;
   queueRuntimeCycle(delay, generation);
 }
 
@@ -889,7 +1160,8 @@ function startRuntime(config: StartConfig): { ok: boolean; message: string } {
   if (runtime.running) return { ok: false, message: "Anti-AFK уже запущен" };
   if (cycleInFlight) return { ok: false, message: "Дождитесь завершения текущего действия" };
   if (!config.targets.length || config.targets.length > MAX_MINECRAFT_WINDOWS ||
-    config.targets.some(target => !Number.isInteger(target.pid) || target.pid <= 0) ||
+    config.targets.some(target => !Number.isInteger(target.pid) || target.pid <= 0 ||
+      typeof target.hwnd !== "string" || !/^[1-9]\d*$/.test(target.hwnd)) ||
     !config.actions.length || !config.actions.every(action => allowedActions.has(action))) {
     return { ok: false, message: "Обновите список окон Minecraft и выберите от одного до трёх окон и действие" };
   }
@@ -907,17 +1179,28 @@ function startRuntime(config: StartConfig): { ok: boolean; message: string } {
     endedAt: null,
     cycles: 0,
     actionCounts: { camera: 0, jump: 0, walk: 0 },
-    errors: 0
+    errors: 0,
+    clientStats: config.targets.map((target, index) => ({
+      targetId: target.id,
+      clientNumber: index + 1,
+      actionCounts: { camera: 0, jump: 0, walk: 0 },
+      errors: 0
+    }))
   };
   runtime = {
     running: true,
     paused: false,
-    message: "Запущено — переключаем окна Minecraft",
+    message: "Подготовка управления",
     lastActionAt: null,
     nextActionAt: Date.now(),
     intervalMs: config.interval.mode === "fixed" ? config.interval.intervalMs : config.interval.minMs,
     profileName: config.profileName,
-    sessionStats
+    sessionStats,
+    targetStatuses: config.targets.map(target => ({
+      id: target.id,
+      title: target.title,
+      state: "waiting"
+    }))
   };
   writeLog("info", `Автоматические действия запущены для ${config.targets.length} окон Minecraft`);
   showOverlayWindow();
@@ -931,7 +1214,9 @@ function startRuntime(config: StartConfig): { ok: boolean; message: string } {
 function togglePause() {
   if (!runtime.running) return runtime;
   runtime.paused = !runtime.paused;
-  runtime.message = runtime.paused ? "Пауза" : "Работа продолжена";
+  runtimeGeneration += 1;
+  if (runtime.paused) cancelInFlightAction();
+  runtime.message = runtime.paused ? "Сессия приостановлена" : "Подготовка управления";
   runtime.nextActionAt = null;
   writeLog("info", runtime.paused ? "Автоматические действия приостановлены" : "Автоматические действия продолжены");
   if (runtime.paused) {
@@ -1019,6 +1304,14 @@ app.whenReady().then(async () => {
       throw error;
     }
   });
+  ipcMain.handle("logs:clear", () => {
+    try {
+      clearLogs();
+    } catch (error) {
+      writeLog("error", `Не удалось очистить журнал: ${getErrorMessage(error)}`);
+      throw error;
+    }
+  });
   ipcMain.handle("plugins:catalog", async () => {
     try {
       const catalog = await loadPluginCatalog();
@@ -1076,6 +1369,11 @@ app.whenReady().then(async () => {
   ipcMain.handle("profiles:select", (_event, profileId: string) => {
     if (!activeProfileStore.profiles.some(profile => profile.id === profileId)) {
       throw new Error("Профиль не найден");
+    }
+    const previousProfile = activeProfile();
+    const nextProfile = activeProfileStore.profiles.find(profile => profile.id === profileId);
+    if (previousProfile?.id !== profileId && nextProfile) {
+      writeLog("info", `Выбран профиль «${nextProfile.name}»`);
     }
     return replaceProfileStore({ ...activeProfileStore, activeProfileId: profileId });
   });
@@ -1155,6 +1453,76 @@ app.whenReady().then(async () => {
         : activeProfileStore.activeProfileId
     });
   });
+  ipcMain.handle("profiles:export", async (_event, profileId: string) => {
+    const profile = activeProfileStore.profiles.find(item => item.id === profileId);
+    if (!profile) throw new Error("Профиль не найден");
+    const saveDialogOptions = {
+      title: "Экспорт профиля Anti-AFK",
+      defaultPath: `${profile.name.replace(/[<>:"/\\|?*]/g, "_")}.json`,
+      filters: [{ name: "Профиль Anti-AFK (JSON)", extensions: ["json"] }]
+    };
+    const { canceled, filePath } = mainWindow
+      ? await dialog.showSaveDialog(mainWindow, saveDialogOptions)
+      : await dialog.showSaveDialog(saveDialogOptions);
+    if (canceled || !filePath) return false;
+    try {
+      fs.writeFileSync(filePath, JSON.stringify(exportProfile(profile), null, 2), "utf8");
+      writeLog("info", `Экспортирован профиль «${profile.name}»`);
+      return true;
+    } catch (error) {
+      writeLog("error", `Не удалось экспортировать профиль: ${getErrorMessage(error)}`);
+      throw error;
+    }
+  });
+  ipcMain.handle("profiles:import", async () => {
+    const openDialogOptions = {
+      title: "Импорт профиля Anti-AFK",
+      properties: ["openFile"] as Array<"openFile">,
+      filters: [{ name: "Профиль Anti-AFK (JSON)", extensions: ["json"] }]
+    };
+    const { canceled, filePaths } = mainWindow
+      ? await dialog.showOpenDialog(mainWindow, openDialogOptions)
+      : await dialog.showOpenDialog(openDialogOptions);
+    if (canceled || !filePaths[0]) return null;
+    try {
+      const filePath = filePaths[0];
+      if (fs.statSync(filePath).size > 64 * 1024) throw new Error("Файл профиля превышает 64 КБ");
+      const profile = importProfile(readJsonFile(filePath));
+      const confirmationOptions = {
+        type: "question" as const,
+        title: "Подтвердите импорт профиля",
+        message: `Добавить профиль «${profile.name}»?`,
+        detail: "Существующие профили не будут перезаписаны.",
+        buttons: ["Импортировать", "Отмена"],
+        defaultId: 0,
+        cancelId: 1,
+        noLink: true
+      };
+      const { response } = mainWindow
+        ? await dialog.showMessageBox(mainWindow, confirmationOptions)
+        : await dialog.showMessageBox(confirmationOptions);
+      if (response !== 0) return null;
+      const suffix = " (импорт)";
+      let name = profile.name;
+      let number = 2;
+      while (activeProfileStore.profiles.some(item =>
+        item.name.toLocaleLowerCase() === name.toLocaleLowerCase())) {
+        const numberedSuffix = number === 2 ? suffix : ` (${number})`;
+        name = `${profile.name.slice(0, 40 - numberedSuffix.length)}${numberedSuffix}`;
+        number += 1;
+      }
+      const importedProfile = validateProfile({ ...profile, id: randomUUID(), name });
+      const nextStore = replaceProfileStore({
+        profiles: [...activeProfileStore.profiles, importedProfile],
+        activeProfileId: importedProfile.id
+      });
+      writeLog("info", `Импортирован профиль «${importedProfile.name}»`);
+      return nextStore;
+    } catch (error) {
+      writeLog("error", `Не удалось импортировать профиль: ${getErrorMessage(error)}`);
+      throw error;
+    }
+  });
   ipcMain.handle("stats:list", () => sessionHistory);
 
   ipcMain.handle("minecraft:detect", async () => {
@@ -1183,7 +1551,8 @@ app.whenReady().then(async () => {
       writeLog("warning", `Запуск отменён: ${getErrorMessage(error)}`);
       return { ok: false, message: getErrorMessage(error) };
     }
-    if (targets.some(target => !knownMinecraftWindows.some(known => known.id === target.id && known.pid === target.pid)) ||
+    if (targets.some(target => !knownMinecraftWindows.some(known =>
+      known.id === target.id && known.pid === target.pid && known.hwnd === target.hwnd)) ||
       !profile || typeof config.profileName !== "string" ||
       !Array.isArray(config.actions) || !config.actions.length ||
       !config.actions.every((action: unknown) =>

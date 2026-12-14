@@ -26,6 +26,8 @@ contextBridge.exposeInMainWorld("antiAfk", {
   renameProfile: (profileId: string, name: string) => ipcRenderer.invoke("profiles:rename", profileId, name),
   copyProfile: (profileId: string) => ipcRenderer.invoke("profiles:copy", profileId),
   deleteProfile: (profileId: string) => ipcRenderer.invoke("profiles:delete", profileId),
+  exportProfile: (profileId: string) => ipcRenderer.invoke("profiles:export", profileId),
+  importProfile: () => ipcRenderer.invoke("profiles:import"),
   getSessions: () => ipcRenderer.invoke("stats:list"),
   checkUpdates: () => ipcRenderer.invoke("updates:check"),
   getUpdateState: () => ipcRenderer.invoke("updates:state"),
@@ -34,6 +36,7 @@ contextBridge.exposeInMainWorld("antiAfk", {
   openRepository: () => ipcRenderer.invoke("app:open-repository"),
   openTelegram: () => ipcRenderer.invoke("app:open-telegram"),
   getLogs: () => ipcRenderer.invoke("logs:list"),
+  clearLogs: () => ipcRenderer.invoke("logs:clear"),
   getPluginCatalog: () => ipcRenderer.invoke("plugins:catalog"),
   getPlugins: () => ipcRenderer.invoke("plugins:list"),
   installPlugin: (pluginId: string) => ipcRenderer.invoke("plugins:install", pluginId),
@@ -95,6 +98,8 @@ declare global {
       renameProfile: (profileId: string, name: string) => Promise<ProfileStore>;
       copyProfile: (profileId: string) => Promise<ProfileStore>;
       deleteProfile: (profileId: string) => Promise<ProfileStore>;
+      exportProfile: (profileId: string) => Promise<boolean>;
+      importProfile: () => Promise<ProfileStore | null>;
       getSessions: () => Promise<SessionStats[]>;
       checkUpdates: () => Promise<void>;
       getUpdateState: () => Promise<UpdateState>;
@@ -103,6 +108,7 @@ declare global {
       openRepository: () => Promise<void>;
       openTelegram: () => Promise<void>;
       getLogs: () => Promise<AppLogEntry[]>;
+      clearLogs: () => Promise<void>;
       getPluginCatalog: () => Promise<{ plugins: CatalogPlugin[]; installed: InstalledPlugin[]; warning?: string }>;
       getPlugins: () => Promise<InstalledPlugin[]>;
       installPlugin: (pluginId: string) => Promise<InstalledPlugin[]>;

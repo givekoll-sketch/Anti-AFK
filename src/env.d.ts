@@ -39,6 +39,8 @@ declare global {
       renameProfile: (profileId: string, name: string) => Promise<ProfileStore>;
       copyProfile: (profileId: string) => Promise<ProfileStore>;
       deleteProfile: (profileId: string) => Promise<ProfileStore>;
+      exportProfile: (profileId: string) => Promise<boolean>;
+      importProfile: () => Promise<ProfileStore | null>;
       getSessions: () => Promise<SessionStats[]>;
       checkUpdates: () => Promise<void>;
       getUpdateState: () => Promise<UpdateState>;
